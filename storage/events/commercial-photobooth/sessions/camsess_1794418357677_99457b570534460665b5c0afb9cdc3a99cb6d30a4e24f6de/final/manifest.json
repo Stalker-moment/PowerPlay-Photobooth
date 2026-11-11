@@ -1,0 +1,17 @@
+{
+  "sessionId": "camsess_1794418357677_99457b570534460665b5c0afb9cdc3a99cb6d30a4e24f6de",
+  "eventSlug": "commercial-photobooth",
+  "mode": "MODEL_1",
+  "layout": "2-cut",
+  "style": "film",
+  "createdAt": "2026-11-11T17:33:02.139Z",
+  "files": {
+    "finalStrip": "strip.png",
+    "rawStills": [
+      "take_01.jpg",
+      "take_02.jpg"
+    ],
+    "rawVideos": [],
+    "finalGif": "strip.gif"
+  }
+}

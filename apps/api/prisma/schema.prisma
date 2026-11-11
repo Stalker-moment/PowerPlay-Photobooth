@@ -1,0 +1,462 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+model User {
+  id             String                      @id @default(uuid())
+  name           String
+  email          String                      @unique
+  passwordHash   String?                     @map("password_hash")
+  googleId       String?                     @unique @map("google_id")
+  avatarUrl      String?                     @map("avatar_url")
+  role           String                      @default("ATTENDEE") // 'ATTENDEE', 'ORGANIZER', 'ADMIN'
+  hasScannedFace Boolean                     @default(false) @map("has_scanned_face")
+  faceEmbedding  Unsupported("vector")?      @map("face_embedding")
+  tokenVersion   Int                         @default(1) @map("token_version")
+  phoneNumber    String?                     @map("phone_number")
+  gender         String?
+  dateOfBirth    DateTime?                   @map("date_of_birth")
+  bio            String?
+  isEmailVerified Boolean                    @default(false) @map("is_email_verified")
+  emailNotificationsEnabled Boolean          @default(false) @map("email_notifications_enabled")
+  unsubscribeToken String?                   @unique @map("unsubscribe_token")
+  createdAt      DateTime                    @default(now()) @map("created_at")
+  updatedAt      DateTime                    @default(now()) @updatedAt @map("updated_at")
+  events         Event[]
+  collections    Collection[]
+  passwordResetTokens PasswordResetToken[]
+  consents       ConsentRecord[]
+  ownedMedia     Media[]                     @relation("UserOwnedMedia")
+  uploadSessions UploadSession[]
+  eventMemberships EventMember[]
+  sentInvitations EventInvitation[]
+  favorites      UserFavorite[]
+  exportJobs     ExportJob[]
+  matchFeedbacks MatchFeedback[]
+  sessionClaims  SessionClaim[]
+  notifications  Notification[]
+  ownedAlbums    SharedAlbum[]               @relation("AlbumOwner")
+  albumMemberships SharedAlbumMember[]
+  addedAlbumItems SharedAlbumItem[]
+  sentAlbumInvitations SharedAlbumInvitation[] @relation("AlbumInviter")
+
+  @@map("users")
+}
+
+model PasswordResetToken {
+  id         String    @id @default(uuid())
+  tokenHash  String    @unique @map("token_hash")
+  userId     String    @map("user_id")
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt  DateTime  @map("expires_at")
+  usedAt     DateTime? @map("used_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  @@map("password_reset_tokens")
+}
+
+model Collection {
+  id          String    @id @default(uuid())
+  slug        String    @unique
+  title       String
+  description String?
+  coverUrl    String?   @map("cover_url")
+  organizerId String    @map("organizer_id")
+  organizer   User      @relation(fields: [organizerId], references: [id], onDelete: Cascade)
+  events      Event[]
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  @@map("collections")
+}
+
+model Event {
+  id           String       @id @default(uuid())
+  slug         String       @unique
+  title        String
+  description  String?
+  location     String?
+  date         DateTime?
+  coverUrl     String?      @map("cover_url")
+  isPublic     Boolean      @default(true) @map("is_public")
+  accessMode   String       @default("PUBLIC") @map("access_mode") // 'PUBLIC', 'UNLISTED', 'INVITED_ONLY'
+  accessKey    String?      @map("access_key")
+  organizerId  String       @map("organizer_id")
+  organizer    User         @relation(fields: [organizerId], references: [id], onDelete: Cascade)
+  collectionId String?      @map("collection_id")
+  collection   Collection?  @relation(fields: [collectionId], references: [id], onDelete: SetNull)
+  media        Media[]
+  uploadSessions UploadSession[]
+  invitations  EventInvitation[]
+  members      EventMember[]
+  matchFeedbacks MatchFeedback[]
+  boothTemplate BoothTemplate?
+  sessionClaims SessionClaim[]
+  analytics    EventAnalytics[]
+  notifications Notification[]
+  retentionDays Int?        @default(30) @map("retention_days")
+  retentionPolicy String?   @default("STANDARD_30_DAYS") @map("retention_policy")
+  expiresAt    DateTime?    @map("expires_at")
+  createdAt    DateTime     @default(now()) @map("created_at")
+  updatedAt    DateTime     @default(now()) @updatedAt @map("updated_at")
+
+  @@map("events")
+}
+
+model Media {
+  id           Int         @id @default(autoincrement())
+  type         String      // 'PHOTO' or 'VIDEO'
+  thumbnailUrl String      @map("thumbnail_url")
+  previewUrl   String?     @map("preview_url")
+  aiStatus     String      @default("PENDING") @map("ai_status")
+  priority     Int         @default(1) // 1 = PHOTO, 2 = VIDEO
+  eventId      String?     @map("event_id")
+  event        Event?      @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  ownerUserId  String?     @map("owner_user_id")
+  owner        User?       @relation("UserOwnedMedia", fields: [ownerUserId], references: [id], onDelete: SetNull)
+  isBoothMedia   Boolean     @default(false) @map("is_booth_media")
+  expiresAt      DateTime?   @map("expires_at")
+  sha256         String?     @map("sha256")
+  leaseExpiresAt DateTime?   @map("lease_expires_at")
+  lockedBy       String?     @map("locked_by")
+  aiRetries      Int         @default(0) @map("ai_retries")
+  aiError        String?     @map("ai_error")
+  processedAt    DateTime?   @map("processed_at")
+  createdAt      DateTime    @default(now()) @map("created_at")
+  faces        MediaFace[]
+  favorites    UserFavorite[]
+  matchFeedbacks MatchFeedback[]
+  sessionClaims SessionClaim[]
+  albumItems   SharedAlbumItem[]
+
+  @@map("media")
+}
+
+model MediaFace {
+  id             Int                    @id @default(autoincrement())
+  mediaId        Int                    @map("media_id")
+  media          Media                  @relation(fields: [mediaId], references: [id], onDelete: Cascade)
+  embedding      Unsupported("vector")
+  videoTimestamp Int?                   @map("video_timestamp")
+
+  @@map("media_faces")
+}
+
+model OfflineKiosk {
+  id          String   @id @default(uuid())
+  name        String
+  city        String
+  address     String
+  status      String   @default("COMING_SOON") // 'ACTIVE' or 'COMING_SOON'
+  description String?
+  latitude    Float?
+  longitude   Float?
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@map("offline_kiosks")
+}
+
+model ConsentRecord {
+  id        String    @id @default(uuid())
+  userId    String    @map("user_id")
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  purpose   String    // 'CAMERA_ACCESS', 'PHOTO_CAPTURE', 'CLOUD_STORAGE', 'FACE_ENROLLMENT'
+  version   String    @default("2026.1")
+  granted   Boolean   @default(true)
+  ipAddress String?   @map("ip_address")
+  userAgent String?   @map("user_agent")
+  grantedAt DateTime  @default(now()) @map("granted_at")
+  revokedAt DateTime? @map("revoked_at")
+
+  @@index([userId, purpose])
+  @@map("consent_records")
+}
+
+model RetentionAuditLog {
+  id           String   @id @default(uuid())
+  action       String   // 'EXPIRED_MEDIA_CLEANUP', 'USER_DATA_ERASURE', 'CONSENT_REVOCATION'
+  deletedCount Int      @default(0) @map("deleted_count")
+  details      String?
+  executedBy   String?  @map("executed_by")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@map("retention_audit_logs")
+}
+
+model UploadSession {
+  id             String    @id @default(uuid())
+  eventId        String?   @map("event_id")
+  event          Event?    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  userId         String    @map("user_id")
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  filename       String
+  fileSize       BigInt    @map("file_size")
+  mimeType       String    @map("mime_type")
+  chunkSize      Int       @default(5242880) @map("chunk_size")
+  totalChunks    Int       @map("total_chunks")
+  uploadedChunks Int[]     @default([]) @map("uploaded_chunks")
+  sha256         String?
+  status         String    @default("INITIATED")
+  expiresAt      DateTime  @map("expires_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  @@map("upload_sessions")
+}
+
+model EventInvitation {
+  id              String        @id @default(uuid())
+  eventId         String        @map("event_id")
+  event           Event         @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  email           String
+  role            String        @default("MEMBER")
+  tokenHash       String        @unique @map("token_hash")
+  status          String        @default("PENDING") // 'PENDING', 'ACCEPTED', 'REVOKED', 'EXPIRED'
+  invitedByUserId String        @map("invited_by_user_id")
+  invitedBy       User          @relation(fields: [invitedByUserId], references: [id], onDelete: Cascade)
+  expiresAt       DateTime      @map("expires_at")
+  createdAt       DateTime      @default(now()) @map("created_at")
+  updatedAt       DateTime      @default(now()) @updatedAt @map("updated_at")
+  members         EventMember[]
+
+  @@index([eventId, email], map: "idx_invitation_event_email")
+  @@map("event_invitations")
+}
+
+model EventMember {
+  id           String           @id @default(uuid())
+  eventId      String           @map("event_id")
+  event        Event            @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  userId       String           @map("user_id")
+  user         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role         String           @default("MEMBER") // 'MEMBER', 'CO_ORGANIZER'
+  invitationId String?          @map("invitation_id")
+  invitation   EventInvitation? @relation(fields: [invitationId], references: [id], onDelete: SetNull)
+  createdAt    DateTime         @default(now()) @map("created_at")
+
+  @@unique([eventId, userId], map: "uniq_event_member")
+  @@map("event_members")
+}
+
+model UserFavorite {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  mediaId   Int      @map("media_id")
+  media     Media    @relation(fields: [mediaId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@unique([userId, mediaId], map: "uniq_user_favorite")
+  @@index([userId, createdAt], map: "idx_user_favorites")
+  @@map("user_favorites")
+}
+
+model ExportJob {
+  id             String    @id @default(uuid())
+  userId         String    @map("user_id")
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  status         String    @default("PENDING") // 'PENDING', 'PROCESSING', 'READY', 'FAILED', 'CANCELLED'
+  totalItems     Int       @default(0) @map("total_items")
+  processedItems Int       @default(0) @map("processed_items")
+  progress       Int       @default(0)
+  filePath       String?   @map("file_path")
+  fileSize       BigInt?   @map("file_size")
+  error          String?
+  expiresAt      DateTime  @map("expires_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  @@index([userId, createdAt], map: "idx_export_jobs_user")
+  @@index([status, expiresAt], map: "idx_export_jobs_status_expires")
+  @@map("export_jobs")
+}
+
+model MatchFeedback {
+  id              String   @id @default(uuid())
+  userId          String   @map("user_id")
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  mediaId         Int      @map("media_id")
+  media           Media    @relation(fields: [mediaId], references: [id], onDelete: Cascade)
+  eventId         String?  @map("event_id")
+  event           Event?   @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  feedback        String   // 'CONFIRMED' or 'REJECTED'
+  similarityScore Int?     @map("similarity_score")
+  distance        Float?
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@unique([userId, mediaId], map: "uq_match_feedback_user_media")
+  @@index([userId], map: "idx_match_feedback_user")
+  @@index([mediaId], map: "idx_match_feedback_media")
+  @@index([eventId], map: "idx_match_feedback_event")
+  @@map("match_feedback")
+}
+
+model BoothTemplate {
+  id              String   @id @default(uuid())
+  eventId         String?  @unique @map("event_id")
+  event           Event?   @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  name            String
+  layout          String   @default("4-cut")
+  style           String   @default("signature")
+  defaultMode     String   @default("MODEL_1") @map("default_mode")
+  primaryColor    String?  @map("primary_color")
+  backgroundColor String?  @map("background_color")
+  textColor       String?  @map("text_color")
+  borderColor     String?  @map("border_color")
+  overlayUrl      String?  @map("overlay_url")
+  logoUrl         String?  @map("logo_url")
+  customTitle     String?  @map("custom_title")
+  customSubtitle  String?  @map("custom_subtitle")
+  poseGuidance    Json?    @map("pose_guidance")
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@index([eventId], map: "idx_booth_template_event")
+  @@map("booth_templates")
+}
+
+model SessionClaim {
+  id              String    @id @default(uuid())
+  eventId         String    @map("event_id")
+  event           Event     @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  mediaId         Int?      @map("media_id")
+  media           Media?    @relation(fields: [mediaId], references: [id], onDelete: Cascade)
+  tokenHash       String    @unique @map("token_hash")
+  claimType       String    @default("OWNERSHIP_CLAIM") @map("claim_type") // 'OWNERSHIP_CLAIM' | 'BEARER_VIEW'
+  status          String    @default("ACTIVE") // 'ACTIVE' | 'CLAIMED' | 'EXPIRED' | 'REVOKED'
+  claimedByUserId String?   @map("claimed_by_user_id")
+  claimedByUser   User?     @relation(fields: [claimedByUserId], references: [id], onDelete: SetNull)
+  claimedAt       DateTime? @map("claimed_at")
+  expiresAt       DateTime  @map("expires_at")
+  metadata        Json?
+  createdAt       DateTime  @default(now()) @map("created_at")
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  @@index([eventId], map: "idx_session_claim_event")
+  @@index([tokenHash], map: "idx_session_claim_token")
+  @@index([status, expiresAt], map: "idx_session_claim_status_expires")
+  @@map("session_claims")
+}
+
+model EventAnalytics {
+  id         String   @id @default(uuid())
+  eventId    String   @map("event_id")
+  event      Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  metricDate DateTime @default(now()) @map("metric_date") @db.Date
+  metricName String   @map("metric_name")
+  count      Int      @default(1)
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@unique([eventId, metricDate, metricName], map: "uq_event_metric_date")
+  @@index([eventId, metricDate], map: "idx_event_analytics_event")
+  @@map("event_analytics")
+}
+
+model SystemAuditLog {
+  id        String   @id @default(uuid())
+  action    String
+  userId    String?  @map("user_id")
+  userEmail String?  @map("user_email")
+  ipAddress String?  @map("ip_address")
+  details   Json?
+  status    String   @default("SUCCESS")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([action, createdAt], map: "idx_audit_log_action_created")
+  @@index([userId, createdAt], map: "idx_audit_log_user_created")
+  @@map("system_audit_logs")
+}
+
+model Notification {
+  id         String    @id @default(uuid())
+  userId     String    @map("user_id")
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  eventId    String?   @map("event_id")
+  event      Event?    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  type       String    @default("PHOTO_MATCH_BATCH")
+  title      String
+  message    String
+  mediaIds   Int[]     @default([]) @map("media_ids")
+  metadata   Json?
+  isRead     Boolean   @default(false) @map("is_read")
+  readAt     DateTime? @map("read_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  updatedAt  DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  @@index([userId, isRead], map: "idx_notification_user_read")
+  @@index([userId, eventId], map: "idx_notification_user_event")
+  @@map("notifications")
+}
+
+model SharedAlbum {
+  id          String                @id @default(uuid())
+  title       String
+  description String?
+  coverUrl    String?               @map("cover_url")
+  ownerId     String                @map("owner_id")
+  owner       User                  @relation("AlbumOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  createdAt   DateTime              @default(now()) @map("created_at")
+  updatedAt   DateTime              @default(now()) @updatedAt @map("updated_at")
+
+  members     SharedAlbumMember[]
+  items       SharedAlbumItem[]
+  invitations SharedAlbumInvitation[]
+
+  @@map("shared_albums")
+}
+
+model SharedAlbumMember {
+  id        String       @id @default(uuid())
+  albumId   String       @map("album_id")
+  album     SharedAlbum  @relation(fields: [albumId], references: [id], onDelete: Cascade)
+  userId    String       @map("user_id")
+  user      User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role      String       @default("VIEWER") // 'OWNER', 'CONTRIBUTOR', 'VIEWER'
+  joinedAt  DateTime     @default(now()) @map("joined_at")
+
+  @@unique([albumId, userId], map: "uq_album_member")
+  @@index([userId])
+  @@map("shared_album_members")
+}
+
+model SharedAlbumItem {
+  id            String       @id @default(uuid())
+  albumId       String       @map("album_id")
+  album         SharedAlbum  @relation(fields: [albumId], references: [id], onDelete: Cascade)
+  mediaId       Int          @map("media_id")
+  media         Media        @relation(fields: [mediaId], references: [id], onDelete: Cascade)
+  addedByUserId String       @map("added_by_user_id")
+  addedByUser   User         @relation(fields: [addedByUserId], references: [id], onDelete: Cascade)
+  addedAt       DateTime     @default(now()) @map("added_at")
+
+  @@unique([albumId, mediaId], map: "uq_album_media")
+  @@index([albumId])
+  @@index([mediaId])
+  @@map("shared_album_items")
+}
+
+model SharedAlbumInvitation {
+  id              String       @id @default(uuid())
+  albumId         String       @map("album_id")
+  album           SharedAlbum  @relation(fields: [albumId], references: [id], onDelete: Cascade)
+  email           String
+  role            String       @default("VIEWER") // 'CONTRIBUTOR', 'VIEWER'
+  tokenHash       String       @unique @map("token_hash")
+  status          String       @default("PENDING") // 'PENDING', 'ACCEPTED', 'REVOKED', 'EXPIRED'
+  invitedByUserId String       @map("invited_by_user_id")
+  invitedByUser   User         @relation("AlbumInviter", fields: [invitedByUserId], references: [id], onDelete: Cascade)
+  expiresAt       DateTime     @map("expires_at")
+  createdAt       DateTime     @default(now()) @map("created_at")
+
+  @@index([albumId, status], map: "idx_album_invites_album_status")
+  @@index([email], map: "idx_album_invites_email")
+  @@map("shared_album_invitations")
+}

@@ -1,0 +1,73 @@
+const path = require('path');
+
+module.exports = {
+  apps: [
+    {
+      name: 'event-ai-worker',
+      cwd: path.resolve(__dirname, 'apps/ai-worker'),
+      script: 'python',
+      args: 'main.py',
+      instances: 1,
+      exec_mode: 'fork',
+      autorestart: true,
+      max_memory_restart: '1200M',
+      env: {
+        PYTHONPATH: path.resolve(__dirname, 'apps/ai-worker'),
+        DATABASE_URL: 'postgresql://postgres:TierKun123@localhost:5432/event_gallery?schema=public',
+        STORAGE_DIR: path.resolve(__dirname, 'storage'),
+        AI_WORKER_PORT: 8000,
+      },
+    },
+    {
+      name: 'event-api',
+      cwd: path.resolve(__dirname, 'apps/api'),
+      script: 'dist/index.js',
+      instances: 1,
+      exec_mode: 'fork',
+      autorestart: true,
+      max_memory_restart: '800M',
+      env: {
+        NODE_ENV: 'production',
+        PORT: 4000,
+        DATABASE_URL: 'postgresql://postgres:TierKun123@localhost:5432/event_gallery?schema=public',
+        STORAGE_DIR: path.resolve(__dirname, 'storage'),
+        AI_WORKER_URL: 'http://127.0.0.1:8000',
+        JWT_SECRET: 'event-ai-gallery-super-secret-jwt-key-2026',
+        GOOGLE_CLIENT_ID: '922993970082-r10o6drjjklpv81rmn85nueioaresa0r.apps.googleusercontent.com',
+      },
+    },
+    {
+      name: 'event-web',
+      cwd: path.resolve(__dirname, 'apps/web'),
+      script: 'node_modules/next/dist/bin/next',
+      args: 'start -p 3000',
+      instances: 1,
+      exec_mode: 'fork',
+      autorestart: true,
+      max_memory_restart: '800M',
+      env: {
+        NODE_ENV: 'production',
+        PORT: 3000,
+        NEXT_PUBLIC_API_URL: 'http://localhost:4000',
+        NEXT_PUBLIC_GOOGLE_CLIENT_ID: '922993970082-r10o6drjjklpv81rmn85nueioaresa0r.apps.googleusercontent.com',
+        NODE_OPTIONS: `--require ${path.resolve(__dirname, 'apps/web/patch-exfat.cjs')}`,
+      },
+    },
+    {
+      name: 'cam-hardware-bridge',
+      cwd: path.resolve(__dirname, 'apps/hardware-bridge'),
+      script: 'python',
+      args: 'main.py --port 8765 --host 127.0.0.1',
+      instances: 1,
+      exec_mode: 'fork',
+      autorestart: true,
+      max_memory_restart: '600M',
+      env: {
+        PYTHONPATH: path.resolve(__dirname, 'apps/hardware-bridge'),
+        PORT: 8765,
+        PHOTOBOOTH_MOCK_HARDWARE: '0',
+        USE_PHYSICAL_WEBCAM: '0',
+      },
+    },
+  ],
+};

@@ -1,0 +1,135 @@
+# ==============================================================================
+# CHALKAK STUDIO - .gitignore
+# ==============================================================================
+
+# ------------------------------------------------------------------------------
+# Dependencies & Package Managers
+# ------------------------------------------------------------------------------
+node_modules/
+**/node_modules/
+.pnp
+.pnp.js
+
+# ------------------------------------------------------------------------------
+# Build & Output Artifacts
+# ------------------------------------------------------------------------------
+# Next.js
+.next/
+**/.next/
+out/
+**/out/
+
+# Node / TypeScript build outputs
+dist/
+**/dist/
+build/
+**/build/
+*.tsbuildinfo
+.turbo/
+.eslintcache
+
+# ------------------------------------------------------------------------------
+# Python & AI Worker (FastAPI / InsightFace / ArcFace)
+# ------------------------------------------------------------------------------
+venv/
+.venv/
+env/
+ENV/
+**/venv/
+**/__pycache__/
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.pytest_cache/
+.coverage
+htmlcov/
+*.egg-info/
+.mypy_cache/
+
+# InsightFace / ArcFace local model downloads (if cached in repo)
+.insightface/
+models/
+**/models/*.onnx
+**/models/*.bin
+**/models/*.pth
+
+# ------------------------------------------------------------------------------
+# Storage & User Uploaded Media (Preserve folder structure via .gitkeep)
+# ------------------------------------------------------------------------------
+storage/originals/*
+!storage/originals/.gitkeep
+
+storage/previews/*
+!storage/previews/.gitkeep
+
+storage/thumbnails/*
+!storage/thumbnails/.gitkeep
+
+storage/temp/
+storage/uploads/
+
+# ------------------------------------------------------------------------------
+# Environment Variables & Secrets
+# ------------------------------------------------------------------------------
+.env
+.env*.local
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+apps/*/.env
+apps/*/.env.local
+
+# Always keep example templates
+!.env.example
+!apps/*/.env.example
+
+# ------------------------------------------------------------------------------
+# Logs & Process Managers
+# ------------------------------------------------------------------------------
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# PM2 dumps
+dump.pm2
+.pm2/
+
+# ------------------------------------------------------------------------------
+# Operating System & IDE Artifacts
+# ------------------------------------------------------------------------------
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Windows
+Thumbs.db
+Thumbs.db:encryptable
+ehthumbs.db
+ehthumbs_vista.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# Editors & IDEs
+.idea/
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Isolated UI verification build
+apps/web/.next-review/

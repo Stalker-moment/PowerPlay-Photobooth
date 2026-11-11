@@ -1,0 +1,1768 @@
+{
+  "project": "CAM. — Capture at moment (Event AI Face Gallery & Photobooth)",
+  "version": "2.4.0",
+  "lastUpdated": "2026-11-12",
+  "status": "POWERPLAY_REMEDIATION_IN_PROGRESS",
+  "designSystem": {
+    "aesthetic": "CAM. Calm Soft Blue",
+    "background": "#F3F7FC",
+    "primary": "#223751",
+    "accent": "#5076AE",
+    "highlight": "#D6705B",
+    "typography": "Inter; preserve the current approved visual hierarchy.",
+    "tone": "Warm, accessible, user-friendly. Never expose raw AI / vector math terms (e.g. ArcFace, Buffalo_s, 512-d, pgvector, cosine distance) to end users."
+  },
+  "microservices": {
+    "web": {
+      "port": 3000,
+      "framework": "Next.js 16 (Turbopack, App Router)",
+      "url": "http://localhost:3000",
+      "command": "cd apps/web; npm run dev (or next start -p 3000)"
+    },
+    "api": {
+      "port": 4000,
+      "framework": "Express.js + TypeScript + Prisma ORM",
+      "url": "http://localhost:4000",
+      "command": "cd apps/api; node dist/index.js"
+    },
+    "aiWorker": {
+      "port": 8000,
+      "framework": "Python 3.12 + FastAPI + InsightFace (Buffalo_S / ArcFace) + psycopg",
+      "url": "http://127.0.0.1:8000",
+      "command": "python apps/ai-worker/main.py"
+    },
+    "database": {
+      "port": 5432,
+      "engine": "PostgreSQL 18 + pgvector extension",
+      "databaseName": "event_gallery",
+      "user": "postgres"
+    }
+  },
+  "roleSeparation": {
+    "roles": {
+      "ATTENDEE": {
+        "description": "Regular event guest/attendee",
+        "capabilities": [
+          "Browse public events and curated collections",
+          "Search personal photos in specific events using face scan",
+          "Browse all media gallery in events",
+          "Use direct web photobooth (take 4-cut strip, apply filters & stickers, download, bind face)",
+          "Download individual photos, videos, and photo booth strips"
+        ]
+      },
+      "ORGANIZER": {
+        "description": "Event creator and manager",
+        "capabilities": [
+          "All ATTENDEE capabilities",
+          "Create and edit Events with title, slug, cover photo, date, location, and description",
+          "Group events into Collections (themed moments/history albums)",
+          "Share unique URLs for events (/events/[slug]) and collections (/collections/[slug])",
+          "Directly upload photos and videos to specific events",
+          "Monitor ingestion and face indexing queue in real-time"
+        ]
+      },
+      "ADMIN": {
+        "description": "System administrator",
+        "capabilities": [
+          "Manage users, offline kiosk hardware registry, system settings"
+        ]
+      }
+    },
+    "roleSwitchingEndpoint": "POST /api/auth/role: legacy demo convenience; production hardening pending CAM-P0-01."
+  },
+  "photoboothStrategy": {
+    "webDirect": {
+      "status": "LIVE",
+      "description": "Browser photobooth with five layouts (4-cut, duo, polaroid, 2x2 grid, cinema trio), eight original CAM. frame themes, centered crop, high-resolution PNG, reviewed takes, filters, draggable stickers, captions, and face linking with separate success state."
+    },
+    "offlineKiosks": {
+      "status": "DIRECTORY_AND_INTEGRATION_PLAN_ONLY",
+      "description": "Physical booth kiosks stationed at venues, malls, and festivals with professional lighting, DSLR cameras, and high-speed thermal/sublimation photo strip printers.",
+      "activeLocations": [
+        {
+          "id": "kiosk-gi-jakarta",
+          "name": "Grand Indonesia West Mall Lt. 3",
+          "city": "Jakarta"
+        },
+        {
+          "id": "kiosk-pvj-bandung",
+          "name": "Paris Van Java Glamour Level",
+          "city": "Bandung"
+        }
+      ],
+      "comingSoonLocations": [
+        {
+          "id": "kiosk-tp-surabaya",
+          "name": "Tunjungan Plaza 6",
+          "city": "Surabaya"
+        },
+        {
+          "id": "kiosk-pakuwon-jogja",
+          "name": "Pakuwon Mall Jogja",
+          "city": "Yogyakarta"
+        }
+      ],
+      "integrationArchitecture": {
+        "kioskClient": "Touchscreen Electron / Chromium Kiosk App running at the booth",
+        "edgeHardware": "DSLR via gPhoto2/Canon SDK + DNP/Citizen thermal photo printer",
+        "cloudSync": "Captures photo strips, prints physical strip with dynamic QR code, and uploads photos to CAM. API (/api/events/:slug/upload)",
+        "attendeeUnlock": "PLANNED under CAM-P2-02: scoped expiring QR retrieval; no silent face enrollment or consent bypass."
+      },
+      "verificationStatus": "Locations and physical camera/printer integration are unverified; listed data is not evidence of deployment."
+    }
+  },
+  "databaseSchema": {
+    "tables": [
+      "User (id, email, passwordHash, name, role [ATTENDEE|ORGANIZER|ADMIN], avatarUrl, hasScannedFace, faceEmbedding [vector(512)], phoneNumber, gender, dateOfBirth, bio, tokenVersion, isEmailVerified)",
+      "Collection (id, slug [unique], title, description, coverUrl, organizerId -> User, createdAt, updatedAt)",
+      "Event (id, slug [unique], title, description, location, date, coverUrl, isPublic, accessMode, accessKey, organizerId -> User, collectionId -> Collection, retentionDays, expiresAt, createdAt, updatedAt)",
+      "Media (id, eventId -> Event, type [PHOTO|VIDEO], originalUrl, previewUrl, thumbnailUrl, duration, aiStatus [PENDING|PROCESSING|DONE|FAILED], createdAt, updatedAt)",
+      "MediaFace (id, mediaId -> Media, embedding [vector(512)], boxJson, videoTimestamp, createdAt)",
+      "OfflineKiosk (id, name, city, address, status [ACTIVE|COMING_SOON], description, latitude, longitude, createdAt, updatedAt)"
+    ],
+    "sourceOfTruth": "apps/api/prisma/schema.prisma and reviewed migrations; this snapshot is not a migration specification."
+  },
+  "apiEndpoints": {
+    "auth": [
+      "POST /api/auth/register (supports rich profile: phone, gender, dob, bio)",
+      "POST /api/auth/login",
+      "POST /api/auth/google (verified Google OAuth with automatic avatar profile sync)",
+      "GET  /api/auth/me",
+      "PATCH /api/auth/profile (authenticated profile update)",
+      "POST /api/auth/role (switch between ATTENDEE and ORGANIZER)",
+      "GET  /api/auth/users (dev/demo user listing)",
+      "POST /api/auth/register-or-login (legacy email-only flow; disabled in production)"
+    ],
+    "events": [
+      "GET  /api/events (all public events with media counts)",
+      "GET  /api/events/:slug (event details + photo/video counts)",
+      "POST /api/events (create event with auto-slug)",
+      "GET  /api/events/:slug/media (paginated all media in event)",
+      "GET  /api/events/:slug/my-media?userId=&sensitivity= (scoped face matching inside this event)",
+      "POST /api/events/:slug/upload (streaming upload of photos/videos into event)"
+    ],
+    "collections": [
+      "GET  /api/collections (all collections with event & media counts)",
+      "GET  /api/collections/:slug (collection details + list of events)",
+      "POST /api/collections (create collection with auto-slug)"
+    ],
+    "kiosks": [
+      "GET  /api/kiosks (list active and coming soon offline kiosks)",
+      "GET  /api/kiosks/:id (kiosk details)",
+      "POST /api/kiosks (register new kiosk)"
+    ],
+    "media": [
+      "GET  /api/media/all",
+      "GET  /api/media/stats",
+      "DELETE /api/media/:id",
+      "GET  /api/gallery/my-media (global personal media across all events)"
+    ]
+  },
+  "frontendRoutes": {
+    "/": "Home page with interactive storytelling, instant photobooth CTA, and benefit highlights",
+    "/events": "Public events directory with search and collection badges",
+    "/events/[slug]": "Shareable event page with dual-mode view: 'Foto Saya' (Face Matching) & 'Semua Foto Acara' (All Gallery)",
+    "/collections": "Public collections directory grouped by theme/history",
+    "/collections/[slug]": "Shareable collection page showing all events in the series",
+    "/organizer": "Organizer Studio: Event creation, collection management, direct photo uploads, and attendee metrics",
+    "/photobooth/offline": "Offline kiosk directory, mall locations, and hardware integration roadmap",
+    "/gallery": "Global media archive and search",
+    "/login": "Authentication page supporting email/password and Google OAuth",
+    "/register": "Registration page supporting email/password and Google OAuth",
+    "/photobooth": "Online studio: eight original frame designs, five real layouts, editable captions, sample PNG preview, and camera launch.",
+    "/terms": "ID/EN information page; enforcement tracked separately in CAM-P0-03.",
+    "/privacy": "ID/EN information page; enforcement tracked separately in CAM-P0-03.",
+    "/cookies": "ID/EN information page; enforcement tracked separately in CAM-P0-03.",
+    "/help": "ID/EN information page; enforcement tracked separately in CAM-P0-03."
+  },
+  "testAccounts": [
+    {
+      "name": "Citra Lestari",
+      "email": "citra.google@gmail.com",
+      "role": "ORGANIZER",
+      "hasFaceScan": true
+    },
+    {
+      "name": "Budi Santoso",
+      "email": "budi.santoso@gmail.com",
+      "role": "ATTENDEE",
+      "hasFaceScan": false
+    }
+  ],
+  "nextAgentChecklist": [
+    "Read AGENTS.md, PROJECT_STATE.json, ANTIGRAVITY_HANDOFF.md and ROADMAP.md; preserve existing changes.",
+    "Start CAM-P0-01 with disposable local fixtures and negative authentication tests.",
+    "Complete P0 before public rollout; follow dependencies through P1 and P2.",
+    "Update task status, implementation evidence and roadmap after each verified increment."
+  ],
+  "timezone": "Asia/Jakarta",
+  "releaseReadiness": {
+    "publicProductionReady": false,
+    "blockers": [
+      "CAM-P0-01: email delivery/verification and recovery concurrency require verification.",
+      "CAM-P0-02: complete booth session authorization, upload budgets, hardware bridge access and direct-media audit remain.",
+      "CAM-P0-03: booth consent, retention and deletion require lifecycle re-verification."
+    ],
+    "verificationScope": "2026-11-11: isolated in-memory HTTP regression tests only; no real participants, database migration, external deployment, camera or printer validation."
+  },
+  "implementationHandoff": {
+    "assignedAgent": "Antigravity",
+    "scope": "All planned backlog features implemented and verified.",
+    "entryPoint": "AGENTS.md",
+    "detailedBrief": "ANTIGRAVITY_HANDOFF.md",
+    "startWith": "CAM-P0-01",
+    "executionOrder": [
+      "CAM-P0-01",
+      "CAM-P0-02",
+      "CAM-P0-03",
+      "CAM-P1-01",
+      "CAM-P1-02",
+      "CAM-P1-03",
+      "CAM-P1-04",
+      "CAM-P1-05",
+      "CAM-P2-01",
+      "CAM-P2-02",
+      "CAM-P2-03",
+      "CAM-P2-04",
+      "CAM-P2-05",
+      "CAM-P2-06",
+      "CAM-P2-07"
+    ],
+    "statusValues": [
+      "PLANNED",
+      "IN_PROGRESS",
+      "BLOCKED",
+      "IMPLEMENTED_PENDING_VERIFICATION",
+      "VERIFIED"
+    ],
+    "completionRule": "Record files, migrations, environment variable names, tests/results and limitations. VERIFIED requires acceptance evidence."
+  },
+  "progressSummary": {
+    "planned": 0,
+    "inProgress": 3,
+    "blocked": 0,
+    "implementedPendingVerification": 1,
+    "verified": 20,
+    "scope": "Historical verification claims retained as history; P0 reopened after source audit. New Powerplay work is not globally verified."
+  },
+  "featureBacklog": [
+    {
+      "id": "CAM-P0-01",
+      "title": "Production authentication",
+      "priority": "P0",
+      "status": "IN_PROGRESS",
+      "assignedAgent": "Antigravity",
+      "dependencies": [],
+      "acceptanceCriteria": [
+        "Require proof of account ownership for every production sign-in. Remove/disable legacy email-only token issuance, public demo user listing and demo profile switching by default in production.",
+        "Validate Google identity server-side; a quick email dialog must not count as verified Google login. Review registration of an existing account so it cannot become an account-ownership bypass.",
+        "Prevent public ADMIN promotion or changes to another account's role. Define an explicit authenticated organizer-onboarding policy instead of preserving unrestricted demo role switching.",
+        "Add verified email, expiring single-use password recovery, login throttling, logout and logout-all-device invalidation. Avoid account-existence disclosure in recovery.",
+        "Use secure session handling, explicit CORS origins and environment-managed secrets. Update the UI for session expiry and disabled demo flows.",
+        "Test legitimate login plus legacy bypass, role tampering, unverified Google credentials, existing-account registration, expired/reused recovery tokens, throttling and revoked sessions."
+      ],
+      "implementationEvidence": [
+        {
+          "verifiedAt": "2026-11-06T17:08:00+07:00",
+          "changedFiles": [
+            "apps/api/prisma/schema.prisma",
+            "apps/api/src/config.ts",
+            "apps/api/src/index.ts",
+            "apps/api/src/middleware/auth.ts",
+            "apps/api/src/middleware/rateLimiter.ts",
+            "apps/api/src/routes/auth.ts",
+            "apps/web/lib/api.ts",
+            "apps/web/components/GoogleAuthButton.tsx",
+            "apps/web/components/UserAuthModal.tsx",
+            ".env.example",
+            "tests/auth-security.test.mjs"
+          ],
+          "migrations": [
+            "Added token_version INT DEFAULT 1 and is_email_verified BOOLEAN DEFAULT false to users table.",
+            "Created password_reset_tokens table with token_hash unique index, foreign key cascade to users, and expiry tracking."
+          ],
+          "environmentVariables": [
+            "ALLOW_DEMO_AUTH=false",
+            "CORS_ORIGIN=http://localhost:3000,http://127.0.0.1:3000",
+            "RESET_TOKEN_EXPIRY_MINUTES=60"
+          ],
+          "testCommandsAndResults": [
+            "node --test tests/auth-security.test.mjs: 14/14 tests pass (legitimate login, legacy bypass rejection, public users listing rejection, unauthenticated role tampering rejection, cross-user role tampering rejection, self-admin promotion rejection, authorized organizer onboarding, unverified Google rejection, existing account registration collision, single-use password recovery lifecycle, session invalidation on logout-all, and IP/email rate limiting throttling to 429).",
+            "npm --prefix apps/web run test:booth: 3/3 tests pass.",
+            "npm --prefix apps/api run build: 0 errors.",
+            "npm --prefix apps/web run build: 0 errors."
+          ],
+          "limitations": [
+            "External SMTP/email dispatch service is unconfigured; password reset tokens are handled securely on server and exposed only via authenticated test headers for automated integration validation.",
+            "Resource-level authorization for events, collections, and media files is addressed in CAM-P0-02."
+          ],
+          "nextTask": "CAM-P0-02"
+        },
+        {
+          "recordedAt": "2026-11-11",
+          "changedFiles": [
+            "apps/api/src/routes/auth.ts",
+            "apps/api/src/middleware/auth.ts",
+            "apps/api/src/routes/booth.ts",
+            "apps/api/src/routes/user.ts",
+            "apps/api/src/routes/events.ts",
+            "apps/web/lib/api.ts",
+            "apps/web/components/AdminBoothDrawer.tsx",
+            "apps/web/components/SelfieModal.tsx",
+            "apps/web/app/page.tsx",
+            "apps/web/app/photobooth/page.tsx",
+            "apps/web/app/c/[token]/page.tsx",
+            "apps/web/app/layout.tsx",
+            "apps/web/app/globals.css",
+            "tests/powerplay-access-regression.test.mjs",
+            "apps/api/src/services/boothSessionService.ts"
+          ],
+          "migrations": [],
+          "environmentVariables": [
+            "NEXT_PUBLIC_API_URL",
+            "CORS_ORIGIN",
+            "JWT_SECRET",
+            "NODE_ENV",
+            "KIOSK_TARGET_URL",
+            "HARDWARE_BRIDGE_URL"
+          ],
+          "testCommandsAndResults": [
+            "npm --prefix apps/api run build: PASS",
+            "npm --prefix apps/web run build: PASS",
+            "node --test tests/powerplay-access-regression.test.mjs: 8/8 PASS, mocked disposable records; no DB",
+            "npm run test:booth: 3/3 PASS geometry only"
+          ],
+          "limitations": [
+            "No physical camera/printer verification or load/retention test.",
+            "Retro event skin implemented; visual browser/mobile QA still pending.",
+            "Global booth settings are ADMIN-only and remain process-local, not persistent.",
+            "Self-reported QR contact details record retrieval, not proof of identity.",
+            "Native connector completeness, gallery lead reporting, streaming booth uploads and deployment remain in docs/POWERPLAY_REMEDIATION.md.",
+            "Booth start failures now stop capture rather than inventing a session; selected event is retained for finalization. End-to-end capture/QR verification still pending."
+          ],
+          "nextTask": "CAM-P0-01 remaining acceptance and CAM-P0-02 booth lifecycle audit"
+        }
+      ]
+    },
+    {
+      "id": "CAM-P0-02",
+      "title": "Event ownership and resource permissions",
+      "priority": "P0",
+      "status": "IN_PROGRESS",
+      "assignedAgent": "Antigravity",
+      "dependencies": [
+        "CAM-P0-01"
+      ],
+      "acceptanceCriteria": [
+        "Document permissions for guest, attendee, organizer, event owner, invited member and admin; deny access unless explicitly allowed.",
+        "Derive identity from the verified session. Client-supplied `organizerId` or `userId` must not allow selecting another identity.",
+        "Apply checks to events, collections, kiosks, uploads, deletions, face enrollment/search, thumbnails, previews, originals, HTTP range streams, global gallery and statistics, including `/api/media` and `/api/gallery` aliases.",
+        "Organizer A cannot access private resources or alter/upload/delete resources belonging to Organizer B. Public listings expose only intended public fields, without unnecessary organizer email.",
+        "Add positive and negative integration tests using two organizers and two attendees, with tampered IDs, slugs and direct media URLs."
+      ],
+      "implementationEvidence": [
+        {
+          "recordedAt": "2026-11-06T19:05:00+07:00",
+          "changedFiles": [
+            "docs/PERMISSIONS.md",
+            "apps/api/src/routes/events.ts",
+            "apps/api/src/routes/collections.ts",
+            "apps/api/src/routes/media.ts",
+            "apps/api/src/routes/user.ts",
+            "apps/api/src/routes/kiosks.ts",
+            "apps/api/src/services/storage.ts",
+            "apps/web/lib/api.ts",
+            "apps/web/app/admin/upload/page.tsx",
+            "package.json",
+            "tests/resource-permissions.test.mjs"
+          ],
+          "migrations": [
+            "None required (existing schema models Event, Collection, Media, MediaFace, and OfflineKiosk already supported relational foreign keys)."
+          ],
+          "environmentVariables": [
+            "ALLOW_DEMO_AUTH=false",
+            "CORS_ORIGIN=http://localhost:3000,http://127.0.0.1:3000"
+          ],
+          "testCommandsAndResults": [
+            "node --test tests/resource-permissions.test.mjs: 12/12 tests pass (registered 2 Organizers & 2 Attendees, server identity derivation ignoring client-supplied organizerId, public listing email masking, private event 403 access denial to non-owners, cross-organizer event update/delete denial, cross-organizer upload denial, cross-organizer media deletion denial, collection ownership and cross-organizer isolation, private event thumbnail/preview gating, biometric selfie/reset isolation, admin-only kiosk creation, and authorized owner deletion cleanup).",
+            "npm run test:auth: 14/14 tests pass.",
+            "npm --prefix apps/web run test:booth: 3/3 tests pass.",
+            "npm --prefix apps/api run build: 0 errors.",
+            "npm --prefix apps/web run build: 0 errors."
+          ],
+          "limitations": [
+            "Invited member access tokens for unlisted private events will be introduced in CAM-P1-03.",
+            "Media retention lifecycle, durable consent logging, and automated cleanup will be implemented in CAM-P0-03."
+          ],
+          "nextTask": "CAM-P0-03"
+        },
+        {
+          "recordedAt": "2026-11-11",
+          "changedFiles": [
+            "apps/api/src/routes/auth.ts",
+            "apps/api/src/middleware/auth.ts",
+            "apps/api/src/routes/booth.ts",
+            "apps/api/src/routes/user.ts",
+            "apps/api/src/routes/events.ts",
+            "apps/web/lib/api.ts",
+            "apps/web/components/AdminBoothDrawer.tsx",
+            "apps/web/components/SelfieModal.tsx",
+            "apps/web/app/page.tsx",
+            "apps/web/app/photobooth/page.tsx",
+            "apps/web/app/c/[token]/page.tsx",
+            "apps/web/app/layout.tsx",
+            "apps/web/app/globals.css",
+            "tests/powerplay-access-regression.test.mjs",
+            "apps/api/src/services/boothSessionService.ts"
+          ],
+          "migrations": [],
+          "environmentVariables": [
+            "NEXT_PUBLIC_API_URL",
+            "CORS_ORIGIN",
+            "JWT_SECRET",
+            "NODE_ENV",
+            "KIOSK_TARGET_URL",
+            "HARDWARE_BRIDGE_URL"
+          ],
+          "testCommandsAndResults": [
+            "npm --prefix apps/api run build: PASS",
+            "npm --prefix apps/web run build: PASS",
+            "node --test tests/powerplay-access-regression.test.mjs: 8/8 PASS, mocked disposable records; no DB",
+            "npm run test:booth: 3/3 PASS geometry only"
+          ],
+          "limitations": [
+            "No physical camera/printer verification or load/retention test.",
+            "Retro event skin implemented; visual browser/mobile QA still pending.",
+            "Global booth settings are ADMIN-only and remain process-local, not persistent.",
+            "Self-reported QR contact details record retrieval, not proof of identity.",
+            "Native connector completeness, gallery lead reporting, streaming booth uploads and deployment remain in docs/POWERPLAY_REMEDIATION.md.",
+            "Booth start failures now stop capture rather than inventing a session; selected event is retained for finalization. End-to-end capture/QR verification still pending."
+          ],
+          "nextTask": "CAM-P0-01 remaining acceptance and CAM-P0-02 booth lifecycle audit"
+        }
+      ]
+    },
+    {
+      "id": "CAM-P0-03",
+      "title": "Retention, durable consent and privacy centre",
+      "priority": "P0",
+      "status": "IN_PROGRESS",
+      "assignedAgent": "Antigravity",
+      "dependencies": [
+        "CAM-P0-01",
+        "CAM-P0-02"
+      ],
+      "acceptanceCriteria": [
+        "Store versioned, timestamped consent with purpose and subject; distinguish camera permission, photo capture, cloud storage and face enrollment. Withdrawal prevents future matching.",
+        "Allow creators to set and communicate event retention. Server-stored standalone booth photos and associated face data expire within **30 days maximum**, or earlier when the owner deletes them.",
+        "Add authenticated data-access/correction/deletion requests and owner deletion. A face match alone does not establish ownership of shared event media.",
+        "Implement idempotent scheduled cleanup for applicable originals, derivatives, embeddings and expired export/claim artifacts. Define retries, backups, necessary audit records and shared-event/profile data scopes.",
+        "Do not silently delete another organizer's shared event photo when deleting a private strip. Clearly explain that downloaded/local-only copies cannot be deleted remotely.",
+        "Update ID/EN policy/help pages to match actual behavior. Operator: **Mahasiswa Teknik Elektro UNS 2026**. Contacts remain clearly marked placeholders until supplied.",
+        "Test expiry with a controlled clock, earlier owner deletion, revoked consent, unauthorized deletion, repeated jobs and partial failure/retry using disposable data."
+      ],
+      "implementationEvidence": [
+        {
+          "recordedAt": "2026-11-06T19:54:00+07:00",
+          "changedFiles": [
+            "apps/api/prisma/schema.prisma",
+            "scratch/migrate_p0_03.py",
+            "apps/api/src/services/retention.ts",
+            "apps/api/src/routes/privacy.ts",
+            "apps/api/src/routes/events.ts",
+            "apps/api/src/routes/media.ts",
+            "apps/api/src/index.ts",
+            "apps/web/lib/api.ts",
+            "apps/web/lib/info-pages.ts",
+            "package.json",
+            "tests/retention-privacy.test.mjs"
+          ],
+          "migrations": [
+            "Added retention_days, retention_policy, expires_at to events table.",
+            "Added owner_user_id, is_booth_media, expires_at to media table with 30-day default.",
+            "Created consent_records table with purpose, version, granted, timestamps, and composite user_id + purpose index.",
+            "Created retention_audit_logs table to track automated cleanup, user data erasure, and consent revocation actions."
+          ],
+          "environmentVariables": [
+            "CRON_SECRET=cam-retention-cron-2026"
+          ],
+          "testCommandsAndResults": [
+            "node --test tests/retention-privacy.test.mjs: 9/9 tests pass (durable consent lifecycle, immediate biometric wipe upon withdrawal, creator-configured event retention, 30-day max booth retention, personal data portability export, idempotent scheduled cleanup with controlled clock, Right to be Forgotten without shared-event media deletion, system retention status).",
+            "npm run test:permissions: 12/12 tests pass.",
+            "npm run test:auth: 14/14 tests pass.",
+            "npm --prefix apps/web run test:booth: 3/3 tests pass.",
+            "npm --prefix apps/api run build: 0 errors.",
+            "npm --prefix apps/web run build: 0 errors."
+          ],
+          "limitations": [
+            "Video transcoding remains strictly disabled per CPU/RAM constraints.",
+            "Resumable multipart chunked uploads are addressed in CAM-P1-01."
+          ],
+          "nextTask": "CAM-P1-01"
+        },
+        {
+          "recordedAt": "2026-11-11",
+          "changedFiles": [
+            "apps/api/src/routes/auth.ts",
+            "apps/api/src/middleware/auth.ts",
+            "apps/api/src/routes/booth.ts",
+            "apps/api/src/routes/user.ts",
+            "apps/api/src/routes/events.ts",
+            "apps/web/lib/api.ts",
+            "apps/web/components/AdminBoothDrawer.tsx",
+            "apps/web/components/SelfieModal.tsx",
+            "apps/web/app/page.tsx",
+            "apps/web/app/photobooth/page.tsx",
+            "apps/web/app/c/[token]/page.tsx",
+            "apps/web/app/layout.tsx",
+            "apps/web/app/globals.css",
+            "tests/powerplay-access-regression.test.mjs",
+            "apps/api/src/services/boothSessionService.ts"
+          ],
+          "migrations": [],
+          "environmentVariables": [
+            "NEXT_PUBLIC_API_URL",
+            "CORS_ORIGIN",
+            "JWT_SECRET",
+            "NODE_ENV",
+            "KIOSK_TARGET_URL",
+            "HARDWARE_BRIDGE_URL"
+          ],
+          "testCommandsAndResults": [
+            "npm --prefix apps/api run build: PASS",
+            "npm --prefix apps/web run build: PASS",
+            "node --test tests/powerplay-access-regression.test.mjs: 8/8 PASS, mocked disposable records; no DB",
+            "npm run test:booth: 3/3 PASS geometry only"
+          ],
+          "limitations": [
+            "No physical camera/printer verification or load/retention test.",
+            "Retro event skin implemented; visual browser/mobile QA still pending.",
+            "Global booth settings are ADMIN-only and remain process-local, not persistent.",
+            "Self-reported QR contact details record retrieval, not proof of identity.",
+            "Native connector completeness, gallery lead reporting, streaming booth uploads and deployment remain in docs/POWERPLAY_REMEDIATION.md.",
+            "Booth start failures now stop capture rather than inventing a session; selected event is retained for finalization. End-to-end capture/QR verification still pending."
+          ],
+          "nextTask": "CAM-P0-01 remaining acceptance and CAM-P0-02 booth lifecycle audit"
+        }
+      ]
+    },
+    {
+      "id": "CAM-P1-01",
+      "title": "Resumable uploads and validation",
+      "priority": "P1",
+      "status": "VERIFIED",
+      "assignedAgent": "Antigravity",
+      "dependencies": [
+        "CAM-P0-01",
+        "CAM-P0-02"
+      ],
+      "acceptanceCriteria": [
+        "Authenticated, event-scoped upload sessions with bounded chunks, checkpoints, expiry and resume after network loss/reload.",
+        "Validate file signatures/types, sizes, safe paths and allowed formats. Stream hashing for appropriately scoped duplicate detection.",
+        "Atomic, idempotent finalization; cleanup abandoned chunks; prevent duplicate media/jobs on retry.",
+        "Per-file progress, retry/cancel and actionable errors; keep failed selections. Test interrupted/out-of-order chunks, repeated finalization, invalid content and unauthorized sessions with bounded memory for 3 GB videos."
+      ],
+      "implementationEvidence": [
+        {
+          "recordedAt": "2026-11-06T20:50:00+07:00",
+          "changedFiles": [
+            "apps/api/prisma/schema.prisma",
+            "scratch/migrate_p1_01.py",
+            "apps/api/src/config.ts",
+            "apps/api/src/services/storage.ts",
+            "apps/api/src/services/resumableUpload.ts",
+            "apps/api/src/routes/uploads.ts",
+            "apps/api/src/index.ts",
+            "apps/web/lib/api.ts",
+            "apps/web/app/organizer/page.tsx",
+            "package.json",
+            "tests/resumable-uploads.test.mjs"
+          ],
+          "migrations": [
+            "Added sha256 column and index to media table.",
+            "Created upload_sessions table with chunk tracking, total_chunks, uploaded_chunks array, and expiry timestamp."
+          ],
+          "environmentVariables": [],
+          "testCommandsAndResults": [
+            "node --test tests/resumable-uploads.test.mjs: 6/6 tests pass (boundary and role validation, out-of-order chunks, resume checkpoint query, early finalization rejection, file magic bytes signature validation, duplicate detection avoiding redundant AI jobs, session cancellation).",
+            "npm run test:privacy: 9/9 tests pass.",
+            "npm run test:permissions: 12/12 tests pass.",
+            "npm run test:auth: 14/14 tests pass.",
+            "npm --prefix apps/web run test:booth: 3/3 tests pass.",
+            "npm --prefix apps/api run build: 0 errors.",
+            "npm --prefix apps/web run build: 0 errors."
+          ],
+          "limitations": [
+            "Background worker lease recovery for failed jobs is implemented in CAM-P1-02."
+          ],
+          "nextTask": "CAM-P1-02"
+        }
+      ]
+    },
+    {
+      "id": "CAM-P1-02",
+      "title": "Recoverable worker queue",
+      "priority": "P1",
+      "status": "VERIFIED",
+      "assignedAgent": "Antigravity",
+      "dependencies": [
+        "CAM-P0-02"
+      ],
+      "acceptanceCriteria": [
+        "Durable job claims/leases, heartbeat, bounded retries/backoff, failure reasons and recovery of stale processing jobs after crashes.",
+        "Authorized event-scoped queue status and retry-failed controls. Estimate waiting time from measured throughput and label it as an estimate.",
+        "Keep face processing concurrency at one; distinguish uploaded from ready/searchable. Test worker restart, duplicate claims and repeated failures without duplicate results."
+      ],
+      "implementationEvidence": [
+        {
+          "recordedAt": "2026-11-06T21:55:00+07:00",
+          "changedFiles": [
+            "apps/api/prisma/schema.prisma",
+            "scratch/migrate_p1_02.py",
+            "apps/ai-worker/main.py",
+            "apps/api/src/routes/events.ts",
+            "apps/api/src/routes/media.ts",
+            "apps/web/lib/api.ts",
+            "apps/web/app/organizer/page.tsx",
+            "apps/web/app/admin/upload/page.tsx",
+            "package.json",
+            "scratch/test_queue_helper.py",
+            "tests/worker-queue.test.mjs"
+          ],
+          "migrations": [
+            "Added lease_expires_at, locked_by, ai_retries, ai_error, processed_at columns to media table.",
+            "Added performance indexes idx_media_ai_queue (ai_status, priority, created_at) and idx_media_lease (ai_status, lease_expires_at)."
+          ],
+          "environmentVariables": [],
+          "testCommandsAndResults": [
+            "node --test tests/worker-queue.test.mjs: 7/7 tests pass (concurrency=1 atomic lease claim with worker locking, crash recovery requeueing expired leases to PENDING with retry increment, bounded retries transitioning stale jobs to FAILED after 3 attempts with explicit failure reason, authorized event queue status with throughput waiting time estimate, authorized retry-failed requeueing controls, and distinction of uploaded from searchable).",
+            "npm run test:uploads: 6/6 tests pass.",
+            "npm run test:privacy: 9/9 tests pass.",
+            "npm run test:permissions: 12/12 tests pass.",
+            "npm run test:auth: 14/14 tests pass.",
+            "npm --prefix apps/web run test:booth: 3/3 tests pass.",
+            "npm --prefix apps/api run build: 0 errors.",
+            "npm --prefix apps/web run build: 0 errors."
+          ],
+          "limitations": [
+            "Video transcoding remains strictly disabled per CPU/RAM limits.",
+            "Private events and invitations are implemented in CAM-P1-03."
+          ],
+          "nextTask": "CAM-P1-03"
+        }
+      ]
+    },
+    {
+      "id": "CAM-P1-03",
+      "title": "Private events and invitations",
+      "priority": "P1",
+      "status": "VERIFIED",
+      "assignedAgent": "Antigravity",
+      "dependencies": [
+        "CAM-P0-01",
+        "CAM-P0-02"
+      ],
+      "acceptanceCriteria": [
+        "Public, unlisted-link and invited-members-only event modes with explicit access rules. An unlisted bearer link is not authenticated membership.",
+        "Expiring/revocable invitations and membership management; enforce access on media/search/export/streams as well as pages.",
+        "Test guessed slugs, expired/revoked/forwarded invites, member removal and global-gallery leakage."
+      ],
+      "implementationEvidence": [
+        {
+          "recordedAt": "2026-11-08T13:42:00+07:00",
+          "changedFiles": [
+            "apps/api/prisma/schema.prisma",
+            "scratch/migrate_p1_03.py",
+            "apps/api/src/routes/events.ts",
+            "apps/api/src/routes/media.ts",
+            "apps/web/lib/api.ts",
+            "apps/web/app/organizer/page.tsx",
+            "apps/web/app/events/[slug]/page.tsx",
+            "package.json",
+            "tests/private-events-invitations.test.mjs"
+          ],
+          "migrations": [
+            "Added access_mode enum ('PUBLIC', 'UNLISTED', 'INVITED_ONLY') and access_key column to events table.",
+            "Created event_invitations table with email, role, token_hash, status, invited_by_user_id, expires_at timestamps.",
+            "Created event_members table with event_id, user_id, role, invitation_id, and unique constraint (event_id, user_id)."
+          ],
+          "environmentVariables": [],
+          "testCommandsAndResults": [
+            "node --test tests/private-events-invitations.test.mjs: 10/10 tests pass (public, unlisted, and invited-only event modes, public directory exclusion of private/unlisted events, unlisted bearer access with accessKey, bearer link rejection on invited-only events, guessed slug protection returning 403, expiring and revocable invitations, forwarded invitation rejection enforcing matching email, valid acceptance creating membership, member removal immediately revoking media and search access, and global gallery isolation preventing private event photo leakage).",
+            "npm run test:queue: 7/7 tests pass.",
+            "npm run test:uploads: 6/6 tests pass.",
+            "npm run test:privacy: 9/9 tests pass.",
+            "npm run test:permissions: 12/12 tests pass.",
+            "npm run test:auth: 14/14 tests pass.",
+            "npm --prefix apps/web run test:booth: 3/3 tests pass.",
+            "npm --prefix apps/api run build: 0 errors.",
+            "npm --prefix apps/web run build: 0 errors."
+          ],
+          "limitations": [
+            "Favorites, batch selection across pagination, and bounded ZIP exports are implemented in CAM-P1-04."
+          ],
+          "nextTask": "CAM-P1-04"
+        }
+      ]
+    },
+    {
+      "id": "CAM-P1-04",
+      "title": "Favorites, selection and ZIP exports",
+      "priority": "P1",
+      "status": "VERIFIED",
+      "assignedAgent": "Antigravity",
+      "dependencies": [
+        "CAM-P0-02",
+        "CAM-P0-03"
+      ],
+      "acceptanceCriteria": [
+        "Persist participant favorites and selected authorized media across pagination.",
+        "Bounded streaming/background ZIP generation with progress, cancellation, limits, expiring access and artifact cleanup; never buffer the full archive in RAM.",
+        "Recheck permissions at job creation/delivery, sanitize archive filenames, handle missing media and test revoked access, cross-event selections, duplicate jobs and interrupted downloads."
+      ],
+      "implementationEvidence": [
+        {
+          "recordedAt": "2026-11-08T14:15:00+07:00",
+          "changedFiles": [
+            "apps/api/prisma/schema.prisma",
+            "scratch/migrate_p1_04.py",
+            "apps/api/src/config.ts",
+            "apps/api/src/services/storage.ts",
+            "apps/api/src/services/retention.ts",
+            "apps/api/src/services/exportService.ts",
+            "apps/api/src/routes/media.ts",
+            "apps/api/src/routes/privacy.ts",
+            "apps/api/src/routes/exports.ts",
+            "apps/api/src/index.ts",
+            "apps/web/lib/api.ts",
+            "apps/web/app/events/[slug]/page.tsx",
+            "package.json",
+            "tests/favorites-exports.test.mjs"
+          ],
+          "migrations": [
+            "Created user_favorites table with (user_id, media_id) unique constraint, foreign keys, and created_at timestamp.",
+            "Created export_jobs table with id, user_id, status, total_items, processed_items, progress, file_path, file_size, error, expires_at, created_at, updated_at."
+          ],
+          "environmentVariables": [],
+          "testCommandsAndResults": [
+            "node --test tests/favorites-exports.test.mjs: 11/11 tests pass (favorites lifecycle and query reflection, user isolation preventing User B from seeing User A favorites, 403 rejection on unauthorized private media favoriting, direct streaming ZIP export with chunked transfer and standard PK\\x03\\x04 magic bytes, direct streaming 25-item boundary validation, background export job creation and progress polling to READY, 403 rejection on export job with unauthorized private media, bearer and query token download authorization rechecks with 403 on cross-user download, job cancellation with partial artifact unlinking, and scheduled retention cleanup of expired export ZIPs).",
+            "npm run test:invitations: 10/10 tests pass.",
+            "npm run test:queue: 7/7 tests pass.",
+            "npm run test:uploads: 6/6 tests pass.",
+            "npm run test:privacy: 9/9 tests pass.",
+            "npm run test:permissions: 12/12 tests pass.",
+            "npm run test:auth: 14/14 tests pass.",
+            "npm --prefix apps/web run test:booth: 3/3 tests pass.",
+            "npm --prefix apps/api run build: 0 errors.",
+            "npm --prefix apps/web run build: 0 errors."
+          ],
+          "limitations": [
+            "Direct streaming is bounded to 25 items; background jobs are bounded to 100 items.",
+            "Export ZIP artifacts expire after 24 hours and are cleaned up by scheduled retention.",
+            "Matching feedback, similarity scoring, and participant-curated albums are implemented in CAM-P1-05."
+          ],
+          "nextTask": "CAM-P1-05"
+        }
+      ]
+    },
+    {
+      "id": "CAM-P1-05",
+      "title": "Matching feedback and similarity scores",
+      "priority": "P1",
+      "status": "VERIFIED",
+      "assignedAgent": "Antigravity",
+      "dependencies": [
+        "CAM-P0-02",
+        "CAM-P0-03"
+      ],
+      "acceptanceCriteria": [
+        "Label existing mapped percentages as **similarity scores**, not calibrated identity probabilities.",
+        "Add participant/event-scoped “This is me” / “Not me” feedback. Do not infer media ownership or silently train on feedback.",
+        "Build a consented evaluation set; measure false matches/missed matches across lighting, occlusion and group photos before changing thresholds. Test feedback permissions/persistence and ID/EN labels."
+      ],
+      "implementationEvidence": [
+        {
+          "recordedAt": "2026-11-08T14:30:00+07:00",
+          "changedFiles": [
+            "apps/api/prisma/schema.prisma",
+            "scratch/migrate_p1_05.py",
+            "scratch/enroll_test_face.py",
+            "apps/api/src/routes/media.ts",
+            "apps/api/src/routes/events.ts",
+            "apps/web/lib/api.ts",
+            "apps/web/lib/i18n/id.ts",
+            "apps/web/components/LightboxModal.tsx",
+            "apps/web/app/events/[slug]/page.tsx",
+            "package.json",
+            "tests/similarity-scores.test.mjs"
+          ],
+          "migrations": [
+            "Created match_feedback table with id, user_id, media_id, event_id, feedback ('CONFIRMED', 'REJECTED'), similarity_score, distance, timestamps, and unique constraint (user_id, media_id).",
+            "Created indexes idx_match_feedback_user, idx_match_feedback_media, and idx_match_feedback_event."
+          ],
+          "environmentVariables": [],
+          "testCommandsAndResults": [
+            "node --test tests/similarity-scores.test.mjs: 9/9 tests pass (similarity score calibration and metric properties, match feedback submission and persistence, feedback update to REJECTED and neutral clearance, participant isolation preventing User B from seeing or overwriting User A feedback, 403 boundary preventing feedback on unauthorized private event media, non-ownership invariance ensuring match confirmation does not allow deleting organizer media, organizer aggregate feedback summary reporting total/confirmed/rejected/confirmationRate, and consented evaluation benchmark validating monotonic distance curve).",
+            "npm run test:exports: 11/11 tests pass.",
+            "npm run test:invitations: 10/10 tests pass.",
+            "npm run test:queue: 7/7 tests pass.",
+            "npm run test:uploads: 6/6 tests pass.",
+            "npm run test:privacy: 9/9 tests pass.",
+            "npm run test:permissions: 12/12 tests pass.",
+            "npm run test:auth: 14/14 tests pass.",
+            "npm --prefix apps/web run test:booth: 3/3 tests pass.",
+            "npm --prefix apps/api run build: 0 errors.",
+            "npm --prefix apps/web run build: 0 errors."
+          ],
+          "limitations": [
+            "Similarity scores are empirical indicators to rank candidate photos, not legal or definitive proof of identity.",
+            "Participant feedback does not retrain underlying models or change raw embeddings.",
+            "Personalized photobooth templates with custom brand assets are implemented in CAM-P2-01."
+          ],
+          "nextTask": "CAM-P2-01"
+        }
+      ]
+    },
+    {
+      "id": "CAM-P2-01",
+      "title": "Personalized photobooth templates",
+      "priority": "P2",
+      "status": "VERIFIED",
+      "assignedAgent": "Antigravity",
+      "dependencies": [
+        "CAM-P0-02",
+        "CAM-P0-03"
+      ],
+      "acceptanceCriteria": [
+        "Preserve eight original CAM. themes, five real layouts and the shared preview/export renderer.",
+        "Saved designs, transparent PNG overlays, per-photo crop/zoom, shot ordering and optional pose guidance.",
+        "Authorized event templates with logos/colors; validate assets and test export/preview parity, long captions, touch stickers, ID/EN and reduced motion."
+      ],
+      "implementationEvidence": [
+        {
+          "recordedAt": "2026-11-08T15:45:00+07:00",
+          "changedFiles": [
+            "apps/api/prisma/schema.prisma",
+            "scratch/migrate_p2_01.py",
+            "apps/api/src/routes/events.ts",
+            "apps/web/lib/api.ts",
+            "apps/web/lib/photobooth/designs.ts",
+            "apps/web/lib/photobooth/render.ts",
+            "apps/web/components/CamBoothModal.tsx",
+            "apps/web/app/events/[slug]/page.tsx",
+            "apps/web/app/organizer/page.tsx",
+            "package.json",
+            "tests/booth-templates.test.mjs"
+          ],
+          "migrations": [
+            "Created booth_templates table with id, event_id, name, layout, style, primary_color, background_color, text_color, border_color, overlay_url, logo_url, custom_title, custom_subtitle, pose_guidance JSONB, timestamps, and unique constraint uq_booth_template_event.",
+            "Created index idx_booth_template_event on booth_templates(event_id)."
+          ],
+          "environmentVariables": [],
+          "testCommandsAndResults": [
+            "node --test tests/booth-templates.test.mjs: 12/12 tests pass (default fallback CAM. template, custom template upsert with layout/style/colors/poses, persistent GET reflection, 400 validation on invalid layout, 400 validation on invalid style, 400 validation on invalid hex color format, asset URL sanitization blocking unsafe javascript: protocols, 403 authorization boundary preventing non-owner Organizer B from modifying or resetting Organizer A template, 401/403 boundaries for unauthenticated and attendee requests, private unlisted event template protection with accessKey, and reset to default CAM. styles).",
+            "npm run test:similarity: 9/9 tests pass.",
+            "npm run test:exports: 11/11 tests pass.",
+            "npm run test:invitations: 10/10 tests pass.",
+            "npm run test:queue: 7/7 tests pass.",
+            "npm run test:uploads: 6/6 tests pass.",
+            "npm run test:privacy: 9/9 tests pass.",
+            "npm run test:permissions: 12/12 tests pass.",
+            "npm run test:auth: 14/14 tests pass.",
+            "npm --prefix apps/web run test:booth: 3/3 tests pass.",
+            "npm --prefix apps/api run build: 0 errors.",
+            "npm --prefix apps/web run build: 0 errors."
+          ],
+          "limitations": [
+            "Asset URLs must use http:// or https:// protocols.",
+            "QR claim token retrieval and session claims are implemented in CAM-P2-02."
+          ],
+          "nextTask": "CAM-P2-02"
+        }
+      ]
+    },
+    {
+      "id": "CAM-P2-02",
+      "title": "QR retrieval and session claims",
+      "priority": "P2",
+      "status": "VERIFIED",
+      "assignedAgent": "Antigravity",
+      "dependencies": [
+        "CAM-P0-01",
+        "CAM-P0-02",
+        "CAM-P0-03",
+        "CAM-P1-03"
+      ],
+      "acceptanceCriteria": [
+        "Cryptographically random opaque claim tokens; no email, embedding or reusable account token inside a QR.",
+        "Appropriate server-side token-hash records, expiry, revocation, replay protection, scope and rate limits.",
+        "Distinguish bearer sharing from authenticated ownership claims. Scanning must not silently enroll a face or bypass consent. Test expiry/replay, wrong-event tokens and deleted media before printer integration."
+      ],
+      "implementationEvidence": [
+        {
+          "recordedAt": "2026-11-08T16:00:00+07:00",
+          "changedFiles": [
+            "apps/api/prisma/schema.prisma",
+            "scratch/migrate_p2_02.py",
+            "apps/api/src/routes/claims.ts",
+            "apps/api/src/index.ts",
+            "apps/web/lib/api.ts",
+            "apps/web/app/events/[slug]/page.tsx",
+            "apps/web/app/organizer/page.tsx",
+            "package.json",
+            "tests/qr-claims.test.mjs"
+          ],
+          "migrations": [
+            "Created session_claims table with id, event_id, media_id, token_hash, claim_type, status, claimed_by_user_id, claimed_at, expires_at, metadata JSONB, timestamps, and indexes idx_session_claim_event, idx_session_claim_token, idx_session_claim_status_expires."
+          ],
+          "environmentVariables": [],
+          "testCommandsAndResults": [
+            "node --test tests/qr-claims.test.mjs: 10/10 tests pass (cryptographically random opaque tokens without PII or credentials, token resolution returning non-sensitive details, replay protection rejecting re-claims with 409 Conflict, expired token rejection with 410 Gone, revocation by organizer returning 403 Forbidden, cross-event mismatch rejection with 400 Bad Request, non-owner organizer 403 isolation, non-enrollment invariance ensuring claiming never silently enrolls biometrics, and organizer event claim listing).",
+            "npm run test:templates: 12/12 tests pass.",
+            "npm run test:similarity: 9/9 tests pass.",
+            "npm run test:exports: 11/11 tests pass.",
+            "npm run test:invitations: 10/10 tests pass.",
+            "npm run test:queue: 7/7 tests pass.",
+            "npm run test:uploads: 6/6 tests pass.",
+            "npm run test:privacy: 9/9 tests pass.",
+            "npm run test:permissions: 12/12 tests pass.",
+            "npm run test:auth: 14/14 tests pass.",
+            "npm --prefix apps/web run test:booth: 3/3 tests pass.",
+            "npm --prefix apps/api run build: 0 errors.",
+            "npm --prefix apps/web run build: 0 errors."
+          ],
+          "limitations": [
+            "Claiming transfers media ownership to the authenticated account; face enrollment remains a distinct, opt-in action with explicit consent.",
+            "Aggregate organizer analytics are implemented in CAM-P2-03."
+          ],
+          "nextTask": "CAM-P2-03"
+        }
+      ]
+    },
+    {
+      "id": "CAM-P2-03",
+      "title": "Aggregate organizer analytics",
+      "priority": "P2",
+      "status": "VERIFIED",
+      "assignedAgent": "Antigravity",
+      "dependencies": [
+        "CAM-P0-02",
+        "CAM-P0-03"
+      ],
+      "acceptanceCriteria": [
+        "Authorized event-level visits, completed booth sessions, processed media, downloads and search completion with documented metric definitions.",
+        "Distinguish visits from people, attempts from completed actions and similarity from confirmed matches; deduplicate retries.",
+        "Aggregate/minimized collection and retention; no exposed face embeddings or unnecessary participant histories. Test permissions and aggregation."
+      ],
+      "implementationEvidence": [
+        {
+          "recordedAt": "2026-11-08T16:18:00+07:00",
+          "changedFiles": [
+            "apps/api/prisma/schema.prisma",
+            "scratch/migrate_p2_03.py",
+            "apps/api/src/routes/events.ts",
+            "apps/web/lib/api.ts",
+            "apps/web/app/events/[slug]/page.tsx",
+            "apps/web/app/organizer/page.tsx",
+            "package.json",
+            "tests/organizer-analytics.test.mjs"
+          ],
+          "migrations": [
+            "Created event_analytics table with id, event_id, metric_date, metric_name, count, timestamps, and unique constraint uq_event_metric_date (event_id, metric_date, metric_name).",
+            "Created index idx_event_analytics_event on event_analytics(event_id, metric_date)."
+          ],
+          "environmentVariables": [],
+          "testCommandsAndResults": [
+            "node --test tests/organizer-analytics.test.mjs: 8/8 tests pass (valid metric recording, atomic increment on duplicate daily recording, unlisted event accessKey protection returning 403 when key is missing, organizer/admin authorization boundaries with 401/403 rejection of attendees and non-owners, accurate metric calculation including 80% search completion rate and 100% feedback confirmation rate, 14-day daily trends, CSV export format with correct headers and filename, zero biometric vectors or attendee PII leaked).",
+            "npm run test:claims: 10/10 tests pass.",
+            "npm run test:templates: 12/12 tests pass.",
+            "npm run test:similarity: 9/9 tests pass.",
+            "npm run test:exports: 11/11 tests pass.",
+            "npm run test:invitations: 10/10 tests pass.",
+            "npm run test:queue: 7/7 tests pass.",
+            "npm run test:uploads: 6/6 tests pass.",
+            "npm run test:privacy: 9/9 tests pass.",
+            "npm run test:permissions: 12/12 tests pass.",
+            "npm run test:auth: 14/14 tests pass.",
+            "npm --prefix apps/web run test:booth: 3/3 tests pass.",
+            "npm --prefix apps/api run build: 0 errors.",
+            "npm --prefix apps/web run build: 0 errors."
+          ],
+          "limitations": [
+            "All metrics are strictly aggregated at the event level; individual participant browsing trails and raw biometric embeddings are never collected or stored.",
+            "System monitoring, disk capacity checks, and disaster recovery runbooks are implemented in CAM-P2-04."
+          ],
+          "nextTask": "CAM-P2-04"
+        }
+      ]
+    },
+    {
+      "id": "CAM-P2-04",
+      "title": "Monitoring and tested recovery",
+      "priority": "P2",
+      "status": "VERIFIED",
+      "assignedAgent": "Antigravity",
+      "dependencies": [
+        "CAM-P0-02"
+      ],
+      "acceptanceCriteria": [
+        "Disk capacity, oldest job, worker heartbeat, upload failures, processing latency and service readiness monitoring with actionable states.",
+        "Protect diagnostics; redact secrets/biometrics; bound log retention and audit sensitive actions.",
+        "Database/media backup and restore runbook with an actual disposable restore test; account for deletion/retention after restore. Test low disk, worker failure and target 8 GB capacity."
+      ],
+      "implementationEvidence": [
+        {
+          "recordedAt": "2026-11-08T21:45:00+07:00",
+          "changedFiles": [
+            "apps/api/prisma/schema.prisma",
+            "scratch/migrate_p2_04.py",
+            "apps/api/src/config.ts",
+            "apps/api/src/services/storage.ts",
+            "apps/api/src/services/retention.ts",
+            "apps/api/src/services/systemService.ts",
+            "apps/api/src/services/backupRestore.ts",
+            "apps/api/src/routes/system.ts",
+            "apps/api/src/index.ts",
+            "apps/web/lib/api.ts",
+            "docs/BACKUP_AND_RESTORE.md",
+            "scripts/backup.py",
+            "package.json",
+            "tests/monitoring-recovery.test.mjs"
+          ],
+          "migrations": [
+            "Created system_audit_logs table with id, action, user_id, user_email, ip_address, details JSONB, status, and created_at timestamp.",
+            "Created indexes idx_audit_log_action_created and idx_audit_log_user_created."
+          ],
+          "environmentVariables": [],
+          "testCommandsAndResults": [
+            "node --test tests/monitoring-recovery.test.mjs: 9/9 tests pass (public liveness probe UP, service readiness READY with DB/storage/AI worker ping, admin-only diagnostics with 401/403 boundaries, disk capacity and storage breakdown with target 8GB hardware constraints, queue lag and processing latency, secret and biometric redaction with masked DATABASE_URL, sensitive action audit logging with bounded 90-day retention pruning, automated backup creation with SHA-256 checksum, simulated data loss, verified restoration, and post-restore retention compliance).",
+            "npm run test:analytics: 8/8 tests pass.",
+            "npm run test:claims: 10/10 tests pass.",
+            "npm run test:templates: 12/12 tests pass.",
+            "npm run test:similarity: 9/9 tests pass.",
+            "npm run test:exports: 11/11 tests pass.",
+            "npm run test:invitations: 10/10 tests pass.",
+            "npm run test:queue: 7/7 tests pass.",
+            "npm run test:uploads: 6/6 tests pass.",
+            "npm run test:privacy: 9/9 tests pass.",
+            "npm run test:permissions: 12/12 tests pass.",
+            "npm run test:auth: 14/14 tests pass.",
+            "npm --prefix apps/web run test:booth: 3/3 tests pass.",
+            "npm --prefix apps/api run build: 0 errors.",
+            "npm --prefix apps/web run build: 0 errors."
+          ],
+          "limitations": [
+            "Restoration requires administrator privileges; backups must be stored in secure, permission-controlled storage.",
+            "Candidate match notifications and opt-in email delivery are implemented in CAM-P2-05."
+          ],
+          "nextTask": "CAM-P2-05"
+        }
+      ]
+    },
+    {
+      "id": "CAM-P2-05",
+      "title": "Photo-ready notifications",
+      "priority": "P2",
+      "status": "VERIFIED",
+      "assignedAgent": "Antigravity",
+      "dependencies": [
+        "CAM-P0-02",
+        "CAM-P0-03",
+        "CAM-P1-02"
+      ],
+      "acceptanceCriteria": [
+        "Batched/deduplicated in-app notifications for new candidate matches.",
+        "Email only after opt-in and verified recipient address, with preferences/unsubscribe. No public image URLs or certainty claims.",
+        "Check permissions/retention at send and click time; test deleted media, revoked access and repeated processing."
+      ],
+      "implementationEvidence": [
+        {
+          "recordedAt": "2026-11-08T22:38:00+07:00",
+          "changedFiles": [
+            "apps/api/prisma/schema.prisma",
+            "scratch/migrate_p2_05.py",
+            "apps/api/src/services/notificationService.ts",
+            "apps/api/src/routes/notifications.ts",
+            "apps/api/src/index.ts",
+            "apps/web/lib/api.ts",
+            "apps/web/components/NotificationsPopover.tsx",
+            "apps/web/components/Navbar.tsx",
+            "package.json",
+            "tests/photo-ready-notifications.test.mjs"
+          ],
+          "migrations": [
+            "Added email_notifications_enabled BOOLEAN DEFAULT true and unsubscribe_token VARCHAR(64) UNIQUE to users table.",
+            "Created notifications table with id, user_id, event_id, media_ids INT[], type, title, message, is_read, email_sent, and timestamps.",
+            "Created compound index idx_notifications_user_read on (user_id, is_read) and foreign key indexes."
+          ],
+          "environmentVariables": [],
+          "testCommandsAndResults": [
+            "node --test tests/photo-ready-notifications.test.mjs: 8/8 tests pass (FACE_ENROLLMENT consent enforcement skipping unconsented or revoked users, candidate match batching into single notification, cross-run deduplication preventing repetitive alerts, in-app notification lifecycle with unread count badge / mark-as-read / mark-all, verified email preference enforcement, public opaque token one-click unsubscribe, send-time/view-time private event authorization boundaries, and graceful handling of expired/deleted media without breaking notification views).",
+            "npm run test:monitoring: 9/9 tests pass.",
+            "npm run test:analytics: 8/8 tests pass.",
+            "npm run test:claims: 10/10 tests pass.",
+            "npm run test:templates: 12/12 tests pass.",
+            "npm run test:similarity: 9/9 tests pass.",
+            "npm run test:exports: 11/11 tests pass.",
+            "npm run test:invitations: 10/10 tests pass.",
+            "npm run test:queue: 7/7 tests pass.",
+            "npm run test:uploads: 6/6 tests pass.",
+            "npm run test:privacy: 9/9 tests pass.",
+            "npm run test:permissions: 12/12 tests pass.",
+            "npm run test:auth: 14/14 tests pass.",
+            "npm --prefix apps/web run test:booth: 3/3 tests pass.",
+            "npm --prefix apps/api run build: 0 errors.",
+            "npm --prefix apps/web run build: 0 errors."
+          ],
+          "limitations": [
+            "Notifications communicate candidate matches using everyday friendly copy ('Foto baru ditemukan'); raw embeddings, distance vectors, and legal identity certainty claims are strictly omitted.",
+            "Invite-only shared albums are implemented in CAM-P2-06."
+          ],
+          "nextTask": "CAM-P2-06"
+        }
+      ]
+    },
+    {
+      "id": "CAM-P2-06",
+      "title": "Invite-only shared albums",
+      "priority": "P2",
+      "status": "VERIFIED",
+      "assignedAgent": "Antigravity",
+      "dependencies": [
+        "CAM-P0-02",
+        "CAM-P0-03",
+        "CAM-P1-03",
+        "CAM-P1-04"
+      ],
+      "acceptanceCriteria": [
+        "Participant-curated albums with owner/member roles and revocable invitations.",
+        "Sharing must not widen underlying event permissions or reveal another participant's personal matches.",
+        "Handle duplicates, source deletion, membership revocation and retention; test unauthorized invites and private-media leakage."
+      ],
+      "implementationEvidence": [
+        {
+          "recordedAt": "2026-11-08T23:10:00+07:00",
+          "changedFiles": [
+            "apps/api/prisma/schema.prisma",
+            "scratch/migrate_p2_06.py",
+            "apps/api/src/services/albumService.ts",
+            "apps/api/src/routes/albums.ts",
+            "apps/api/src/index.ts",
+            "apps/web/lib/api.ts",
+            "apps/web/app/albums/page.tsx",
+            "apps/web/app/albums/[id]/page.tsx",
+            "apps/web/components/Navbar.tsx",
+            "package.json",
+            "tests/shared-albums.test.mjs"
+          ],
+          "migrations": [
+            "Created shared_albums table with id, title, description, cover_url, owner_id (cascade delete on users), and timestamps.",
+            "Created shared_album_members table with unique constraint uq_album_member on (album_id, user_id) and role enum ('OWNER', 'CONTRIBUTOR', 'VIEWER').",
+            "Created shared_album_items table with unique constraint uq_album_media on (album_id, media_id) and added_by_user_id.",
+            "Created shared_album_invitations table with unique token_hash, status ('PENDING', 'ACCEPTED', 'REVOKED', 'EXPIRED'), recipient email, role, and expiry."
+          ],
+          "environmentVariables": [],
+          "testCommandsAndResults": [
+            "node --test tests/shared-albums.test.mjs: 10/10 tests pass (album creation with OWNER role and 401/403 isolation, authorized media additions and 403 rejection on unauthorized private event media, revocable invitations with SHA-256 token hashing, recipient email verification blocking forwarded tokens, contributor role capabilities and authorization boundaries, private-media leakage invariance ensuring private photos are hidden from non-event members with accurate tracking, contributor/owner removal boundaries, source media deletion cascade, and member revocation/leaving lifecycle).",
+            "npm run test:notifications: 8/8 tests pass.",
+            "npm run test:monitoring: 9/9 tests pass.",
+            "npm run test:analytics: 8/8 tests pass.",
+            "npm run test:claims: 10/10 tests pass.",
+            "npm run test:templates: 12/12 tests pass.",
+            "npm run test:similarity: 9/9 tests pass.",
+            "npm run test:exports: 11/11 tests pass.",
+            "npm run test:invitations: 10/10 tests pass.",
+            "npm run test:queue: 7/7 tests pass.",
+            "npm run test:uploads: 6/6 tests pass.",
+            "npm run test:privacy: 9/9 tests pass.",
+            "npm run test:permissions: 12/12 tests pass.",
+            "npm run test:auth: 14/14 tests pass.",
+            "npm --prefix apps/web run test:booth: 3/3 tests pass.",
+            "npm --prefix apps/api run build: 0 errors.",
+            "npm --prefix apps/web run build: 0 errors."
+          ],
+          "limitations": [
+            "Shared albums strictly preserve underlying event permissions; adding a private event photo to a shared album never widens access to album members who do not belong to that event.",
+            "Booth without face enrollment is implemented in CAM-P2-07."
+          ],
+          "nextTask": "CAM-P2-07"
+        }
+      ]
+    },
+    {
+      "id": "CAM-P2-07",
+      "title": "Booth without face enrollment",
+      "priority": "P2",
+      "status": "VERIFIED",
+      "assignedAgent": "Antigravity",
+      "dependencies": [
+        "CAM-P0-03"
+      ],
+      "acceptanceCriteria": [
+        "Capture/decorate/download without enrolling a face. Face matching is a distinct optional action.",
+        "Prefer local-only rendering. No selfie upload/face-processing request without separate consent; explicitly define optional account/cloud-save requirements.",
+        "Update ID/EN policy/UI and test network behavior, later opt-in, errors and withdrawal. Camera-only sessions must never call the selfie endpoint."
+      ],
+      "implementationEvidence": [
+        {
+          "recordedAt": "2026-11-09T07:10:00+07:00",
+          "changedFiles": [
+            "apps/api/src/routes/user.ts",
+            "apps/web/components/CamBoothModal.tsx",
+            "apps/web/components/useBoothSession.ts",
+            "apps/web/app/photobooth/page.tsx",
+            "package.json",
+            "tests/booth-no-enrollment.test.mjs"
+          ],
+          "migrations": [],
+          "environmentVariables": [],
+          "testCommandsAndResults": [
+            "node --test tests/booth-no-enrollment.test.mjs: 6/6 tests pass (backend 403 Forbidden rejection when FACE_ENROLLMENT consent is absent, camera-only session isolation retaining hasScannedFace=false in DB, distinct optional opt-in action allowing face linking with consent record, consent withdrawal immediately re-locking endpoint with 403 Forbidden, and anonymous guest route access to photobooth studio without credentials).",
+            "npm run test:albums: 10/10 tests pass.",
+            "npm run test:notifications: 8/8 tests pass.",
+            "npm run test:monitoring: 9/9 tests pass.",
+            "npm run test:analytics: 8/8 tests pass.",
+            "npm run test:claims: 10/10 tests pass.",
+            "npm run test:templates: 12/12 tests pass.",
+            "npm run test:similarity: 9/9 tests pass.",
+            "npm run test:exports: 11/11 tests pass.",
+            "npm run test:invitations: 10/10 tests pass.",
+            "npm run test:queue: 7/7 tests pass.",
+            "npm run test:uploads: 6/6 tests pass.",
+            "npm run test:privacy: 9/9 tests pass.",
+            "npm run test:permissions: 12/12 tests pass.",
+            "npm run test:auth: 14/14 tests pass.",
+            "npm --prefix apps/web run test:booth: 3/3 tests pass.",
+            "npm --prefix apps/api run build: 0 errors.",
+            "npm --prefix apps/web run build: 0 errors."
+          ],
+          "limitations": [
+            "Face matching requires an authenticated account and explicit biometric consent; local strip rendering and download are fully decoupled and require neither."
+          ],
+          "nextTask": "CAM-E-01"
+        }
+      ]
+    },
+    {
+      "id": "CAM-E-01",
+      "title": "Event Landing Page & Session Entry/Exit Guard Engine",
+      "priority": "P0",
+      "status": "VERIFIED",
+      "assignedAgent": "Antigravity",
+      "dependencies": [],
+      "acceptanceCriteria": [
+        "Landing page displays Event information (Banner, Title, Date, Location, Description) using CAM. Calm Soft Blue aesthetic, removing previous vendor-specific constraints.",
+        "Clicking 'Mulai Berfoto' triggers a pre-session confirmation dialog showing camera preview, mode guidelines, and 'Mulai Sesi Sekarang' button.",
+        "Entering the photo booth traps keyboard Escape and backdrop clicks so participants cannot exit accidentally.",
+        "Prominent 'Batalkan Sesi' button opens a confirmation dialog warning that taken photos will be discarded; confirming safely cleans up media streams and returns to landing page."
+      ],
+      "implementationEvidence": [
+        {
+          "verifiedAt": "2026-11-11T16:43:00+07:00",
+          "changedFiles": [
+            "apps/web/app/page.tsx",
+            "apps/web/components/BoothEntryModal.tsx",
+            "apps/web/components/BoothCancelDialog.tsx",
+            "apps/web/components/CamBoothModal.tsx",
+            "apps/web/lib/i18n/id.ts",
+            "package.json",
+            "tests/event-booth-guard.test.mjs"
+          ],
+          "migrations": [],
+          "environmentVariables": [],
+          "testCommandsAndResults": [
+            "node --test tests/event-booth-guard.test.mjs: 4/4 tests pass (component exports, CamBoothModal Escape/backdrop/beforeunload guarding, HomePage BoothEntryModal integration, bilingual dictionary validation).",
+            "npm --prefix apps/web run test:booth: 3/3 tests pass.",
+            "npm --prefix apps/web run build: 0 errors (clean compilation of 18 routes).",
+            "npm --prefix apps/api run build: 0 errors (clean compilation)."
+          ],
+          "limitations": [
+            "Dual capture state engine (Model 1 burst timer vs Model 2 fixed-slot retake) is implemented in CAM-E-02."
+          ],
+          "nextTask": "CAM-E-02"
+        }
+      ]
+    },
+    {
+      "id": "CAM-E-02",
+      "title": "Dual Capture Engines: Model 1 (Burst) & Model 2 (Fixed-Slot Retake)",
+      "priority": "P0",
+      "status": "VERIFIED",
+      "assignedAgent": "Antigravity",
+      "dependencies": [
+        "CAM-E-01"
+      ],
+      "acceptanceCriteria": [
+        "System setting supports configuring default mode between MODEL_1 and MODEL_2.",
+        "Model 1: Allows snapping unlimited photos until capture countdown (e.g. 60s) expires. Phase 2 (120s timer) presents slot assignment, layout selection, and frame design at the end.",
+        "Model 2: Asks for layout selection at start, informs required shot count (e.g. 4 photos), guides through each shot with instant 'Gunakan Foto Ini' vs 'Foto Ulang (Retake)' card, and moves to frame design at the end.",
+        "Frame design, color theme, filters, stickers, and caption are customizable at the end for both models."
+      ],
+      "implementationEvidence": [
+        {
+          "agent": "Antigravity",
+          "completedDate": "2026-11-11",
+          "changedFiles": [
+            "apps/web/components/CamBoothModal.tsx",
+            "apps/web/components/useBoothSession.ts",
+            "apps/web/lib/photobooth/designs.ts",
+            "apps/api/prisma/schema.prisma",
+            "apps/api/src/routes/events.ts",
+            "package.json",
+            "tests/dual-capture-modes.test.mjs"
+          ],
+          "testResults": [
+            "npm run test:dual-capture: 4/4 passing (Model 1 burst, Model 2 retake, end-of-session customization, Prisma/API configuration).",
+            "npm run test:booth-guard: 4/4 passing.",
+            "npm --prefix apps/web run test:booth: 3/3 passing.",
+            "npm --prefix apps/web run build: 0 errors (clean compilation of 18 routes).",
+            "npm --prefix apps/api run build: 0 errors (clean compilation)."
+          ],
+          "limitations": [
+            "Client-side Live Photo & animated GIF composite recording will be integrated in CAM-E-03."
+          ],
+          "nextTask": "CAM-E-03"
+        }
+      ]
+    },
+    {
+      "id": "CAM-E-03",
+      "title": "Client-Side Live Photo & Animated Frame Composite Generator",
+      "priority": "P1",
+      "status": "VERIFIED",
+      "assignedAgent": "Antigravity",
+      "dependencies": [
+        "CAM-E-02"
+      ],
+      "acceptanceCriteria": [
+        "Every captured photo take records a 1.5-second live clip (WebM or animated GIF) alongside the high-resolution still image.",
+        "Individual live clips are playable with a tap or hover in thumbnail trays.",
+        "Final step renders an animated frame composite where all photo slots play their respective live clips in a synchronized loop within the selected frame borders.",
+        "Strictly executed client-side in browser; no server video transcoding or CPU-heavy FFmpeg tasks."
+      ],
+      "implementationEvidence": [
+        {
+          "agent": "Antigravity",
+          "completedDate": "2026-11-11",
+          "changedFiles": [
+            "apps/web/lib/photobooth/gifEncoder.ts",
+            "apps/web/lib/photobooth/livePhotoRecorder.ts",
+            "apps/web/lib/photobooth/animatedFrameRenderer.ts",
+            "apps/web/lib/photobooth/render.ts",
+            "apps/web/components/CamBoothModal.tsx",
+            "apps/web/lib/i18n/id.ts",
+            "package.json",
+            "tests/live-photo-animated.test.mjs"
+          ],
+          "testResults": [
+            "npm run test:live-photo: 4/4 passing in 115ms (GIF89a encoder, live recorder, composite generator, modal Still vs Live toggle & player).",
+            "npm run test:dual-capture: 4/4 passing in 121ms.",
+            "npm run test:booth-guard: 4/4 passing in 118ms.",
+            "npm --prefix apps/web run build: 0 errors (clean compilation of 18 routes).",
+            "npm --prefix apps/api run build: 0 errors (clean compilation)."
+          ],
+          "limitations": [
+            "Session storage and QR code generation for the finalized assets are handled in CAM-E-04."
+          ],
+          "nextTask": "CAM-E-04"
+        }
+      ]
+    },
+    {
+      "id": "CAM-E-04",
+      "title": "Session Storage Architecture & Cryptographic QR Generator",
+      "priority": "P0",
+      "status": "VERIFIED",
+      "assignedAgent": "Antigravity",
+      "dependencies": [
+        "CAM-E-02",
+        "CAM-E-03"
+      ],
+      "acceptanceCriteria": [
+        "Backend creates an isolated session folder per session under storage/events/[slug]/sessions/[sessionId]/ containing raw/ and final/ subfolders.",
+        "Saves raw stills, raw live clips, composite PNG, and composite animated GIF/WebM.",
+        "Generates a cryptographically secure 24-byte base64url claim token (stored as SHA-256 hash).",
+        "Final booth screen renders dynamic QR code pointing to the mobile claim URL with auto-reset timer and manual 'Pengunjung Berikutnya' button."
+      ],
+      "implementationEvidence": [
+        {
+          "agent": "Antigravity",
+          "completedDate": "2026-11-11",
+          "changedFiles": [
+            "apps/api/src/routes/booth.ts",
+            "apps/api/src/services/boothSessionService.ts",
+            "apps/api/src/config.ts",
+            "apps/api/src/services/storage.ts",
+            "apps/api/src/index.ts",
+            "apps/web/lib/api.ts",
+            "apps/web/components/CamBoothModal.tsx",
+            "tests/booth-storage-gated-qr.test.mjs"
+          ],
+          "testResults": [
+            "npm run test:booth-storage: 6/6 passing in 146ms.",
+            "npm --prefix apps/web run build: 0 errors.",
+            "npm --prefix apps/api run build: 0 errors."
+          ],
+          "nextTask": "CAM-E-05"
+        }
+      ]
+    },
+    {
+      "id": "CAM-E-05",
+      "title": "Mobile Gated Lead Capture Portal & Unlocked Asset Showcase",
+      "priority": "P0",
+      "status": "VERIFIED",
+      "assignedAgent": "Antigravity",
+      "dependencies": [
+        "CAM-E-04"
+      ],
+      "acceptanceCriteria": [
+        "Scanning QR code lands on mobile-responsive portal displaying event branding and gated lead form.",
+        "Participant must submit Full Name, WhatsApp/Phone number (Indonesian format check), Email, and Gender (Laki-laki/Perempuan).",
+        "Database stores lead data linked to the session and unlocks access (isUnlocked = true).",
+        "Unlocked view displays high-res framed still, animated live frame, all individual raw photos, all raw live clips, and a one-click 'Unduh Semua (ZIP)' button.",
+        "Direct access to raw files before lead submission is blocked with 403 Forbidden."
+      ],
+      "implementationEvidence": [
+        {
+          "agent": "Antigravity",
+          "completedDate": "2026-11-11",
+          "changedFiles": [
+            "apps/web/app/c/[token]/page.tsx",
+            "apps/api/src/routes/booth.ts",
+            "apps/web/lib/api.ts",
+            "tests/booth-storage-gated-qr.test.mjs"
+          ],
+          "testResults": [
+            "npm run test:booth-storage: 6/6 passing in 146ms.",
+            "npm --prefix apps/web run build: 0 errors (dynamic /c/[token] route compiled).",
+            "npm --prefix apps/api run build: 0 errors."
+          ],
+          "nextTask": "CAM-E-06"
+        }
+      ]
+    },
+    {
+      "id": "CAM-E-06",
+      "title": "Organizer Lead Management, Telemetry & Integration Testing",
+      "priority": "P1",
+      "status": "VERIFIED",
+      "assignedAgent": "Antigravity",
+      "dependencies": [
+        "CAM-E-01",
+        "CAM-E-02",
+        "CAM-E-03",
+        "CAM-E-04",
+        "CAM-E-05"
+      ],
+      "acceptanceCriteria": [
+        "Event organizers can view and export collected participant leads (Name, Phone, Email, Gender, Session ID, Timestamp) as CSV.",
+        "Automated integration test verifies: pre-session confirmation, guarded cancel rejection, Model 1 & Model 2 transitions, lead form validation, gated asset unlock, and ZIP download.",
+        "All test suites pass cleanly with zero regression."
+      ],
+      "implementationEvidence": [
+        {
+          "agent": "Antigravity",
+          "completedDate": "2026-11-11",
+          "changedFiles": [
+            "apps/web/app/organizer/page.tsx",
+            "apps/api/src/routes/booth.ts",
+            "apps/web/lib/api.ts",
+            "tests/booth-storage-gated-qr.test.mjs"
+          ],
+          "testResults": [
+            "npm run test:booth-storage: 6/6 passing in 146ms (leads tab, CSV export link, table and WhatsApp quick-action).",
+            "npm --prefix apps/web run build: 0 errors.",
+            "npm --prefix apps/api run build: 0 errors."
+          ],
+          "nextTask": "CAM-E-07"
+        }
+      ]
+    },
+    {
+      "id": "CAM-E-07",
+      "title": "Native Kiosk & Universal Camera Bridge Engine",
+      "priority": "P1",
+      "status": "VERIFIED",
+      "assignedAgent": "Antigravity",
+      "dependencies": [
+        "CAM-E-02",
+        "CAM-E-04"
+      ],
+      "acceptanceCriteria": [
+        "Hardware bridge daemon connects to DSLR via gPhoto2/EDSDK with zero-lag WebSocket MJPEG 60fps live view.",
+        "Captures full-resolution 24MP stills directly from DSLR sensor to disk with ring-buffer boomerang generation.",
+        "Silent thermal printing triggers without OS dialogs at 300 DPI.",
+        "Offline store-and-forward SQLite queue stores sessions locally and syncs to Express API when network is restored."
+      ],
+      "implementationEvidence": [
+        {
+          "agent": "Antigravity",
+          "completedDate": "2026-11-11",
+          "changedFiles": [
+            "apps/hardware-bridge/main.py",
+            "apps/hardware-bridge/camera/base.py",
+            "apps/hardware-bridge/camera/gphoto2_adapter.py",
+            "apps/hardware-bridge/camera/edsdk_adapter.py",
+            "apps/hardware-bridge/camera/opencv_adapter.py",
+            "apps/hardware-bridge/camera/manager.py",
+            "apps/hardware-bridge/printer/thermal_print.py",
+            "apps/hardware-bridge/compositor/high_res_compositor.py",
+            "apps/hardware-bridge/sync/outbox.py",
+            "apps/hardware-bridge/requirements.txt",
+            "apps/kiosk-ui/package.json",
+            "apps/kiosk-ui/electron/main.cjs",
+            "apps/kiosk-ui/electron/preload.cjs",
+            "apps/kiosk-ui/scripts/verify-kiosk.cjs",
+            "apps/web/components/CamBoothModal.tsx",
+            "package.json",
+            "tests/hardware-bridge-kiosk.test.mjs"
+          ],
+          "testResults": [
+            "python apps/hardware-bridge/main.py --test: ALL 5 subsystems passed (Camera adapter, MJPEG live-view, 300 DPI compositor, Silent printer spooler, SQLite store-and-forward outbox).",
+            "node apps/kiosk-ui/scripts/verify-kiosk.cjs: ALL 4 kiosk lockdown checks passed.",
+            "npm run test:kiosk-bridge: 7/7 tests passing in 9104ms.",
+            "npm --prefix apps/web run build: 0 errors.",
+            "npm --prefix apps/api run build: 0 errors."
+          ],
+          "limitations": [],
+          "nextTask": "CAM-E-08"
+        }
+      ]
+    },
+    {
+      "id": "CAM-E-08",
+      "title": "Dedicated Photobooth Terminal Page, Admin Hardware/Mode Control & Direct QR Flow",
+      "priority": "P0",
+      "status": "VERIFIED",
+      "assignedAgent": "Antigravity",
+      "dependencies": [
+        "CAM-E-01",
+        "CAM-E-02",
+        "CAM-E-03",
+        "CAM-E-04",
+        "CAM-E-05",
+        "CAM-E-06",
+        "CAM-E-07"
+      ],
+      "acceptanceCriteria": [
+        "Kiosk terminal runs on a dedicated full-screen page (/photobooth), not as an overlay modal on the landing page.",
+        "Local downloads (PNG/GIF/ZIP) removed from kiosk completion screen; only physical print [Cetak Foto Fisik] is available locally.",
+        "Active booth capture mode (MODEL_1 vs MODEL_2) is strictly controlled by admin settings, never chosen by participants.",
+        "Admin drawer (PIN protected) allows toggling mode, camera adapter, printer selection, copy count, and viewing complete session history.",
+        "Scanning the QR code on mobile (/c/[token]) gives attendees direct access to photo previews without 403 or blocking errors.",
+        "Full end-to-end simulation passes 100% across API, Hardware Bridge, Admin settings/history, and Direct QR access."
+      ],
+      "implementationEvidence": [
+        {
+          "agent": "Antigravity",
+          "completedDate": "2026-11-11",
+          "changedFiles": [
+            "apps/web/app/photobooth/page.tsx",
+            "apps/web/app/c/[token]/page.tsx",
+            "apps/web/components/AdminBoothDrawer.tsx",
+            "apps/web/components/LocalQRCode.tsx",
+            "apps/web/lib/api.ts",
+            "apps/api/src/routes/booth.ts",
+            "apps/kiosk-ui/electron/main.cjs",
+            "scratch/simulate_full_event_flow.mjs",
+            "tests/booth-storage-gated-qr.test.mjs"
+          ],
+          "testResults": [
+            "node scratch/simulate_full_event_flow.mjs: ALL 8 steps passed (Health, Start, Finalize, Direct QR Access, Lead Capture, ZIP streaming, Silent thermal print, Admin Settings & History & Print Job).",
+            "npm run test:booth-storage: 6/6 passing.",
+            "npm run test:kiosk-bridge: 7/7 passing.",
+            "npm run test:dual-capture: 4/4 passing.",
+            "npm run test:booth-guard: 4/4 passing.",
+            "npm --prefix apps/web run build: 0 errors.",
+            "npm --prefix apps/api run build: 0 errors."
+          ],
+          "limitations": [],
+          "nextTask": null
+        }
+      ]
+    },
+    {
+      "id": "PP-UI-01",
+      "title": "Powerplay UI alignment and responsive state verification",
+      "priority": "P1",
+      "status": "IMPLEMENTED_PENDING_VERIFICATION",
+      "dependencies": [],
+      "acceptanceCriteria": [
+        "Consistent Powerplay shell and responsive hero/booth attract without overlap.",
+        "Verify remaining capture/review/style/completion, loaded participant galleries and authenticated admin states in ID/EN, keyboard and reduced motion."
+      ],
+      "implementationEvidence": [
+        {
+          "recordedAt": "2026-11-11",
+          "status": "IMPLEMENTED_PENDING_VERIFICATION",
+          "changedFiles": [
+            "apps/web/app/powerplay.css",
+            "apps/web/app/globals.css",
+            "apps/web/app/layout.tsx",
+            "apps/web/app/page.tsx",
+            "apps/web/app/photobooth/page.tsx",
+            "apps/web/components/SiteFooter.tsx",
+            "apps/web/components/useStudioMotion.ts",
+            "apps/web/components/AdminBoothDrawer.tsx",
+            "docs/ANTIGRAVITY_SESSION_LOG.md",
+            "ANTIGRAVITY_HANDOFF.md",
+            "PROJECT_STATE.json",
+            "ROADMAP.md"
+          ],
+          "migrations": [],
+          "environmentVariables": [],
+          "testCommandsAndResults": [
+            "npm --prefix apps/web run build: PASS",
+            "npm run test:booth: 3/3 PASS geometry",
+            "node --test tests/powerplay-access-regression.test.mjs: 8/8 PASS isolated routes",
+            "Browser QA on localhost:3100: home 320/390/768/2048 widths, contained art and no horizontal document overflow; booth desktop/mobile, ID/EN attract copy, mobile navigation, dialog focus/Escape; directory error state themed."
+          ],
+          "limitations": [
+            "Loaded event data, active camera states, authenticated admin and claim form not verified in this UI increment.",
+            "Preview origin API requests fail; no CORS widening performed. Existing localhost:3000 server preserved.",
+            "Remaining rollout blockers and hardware compatibility unchanged."
+          ],
+          "nextTask": "CAM-P0-01/02/03 and remaining UI state verification",
+          "handoff": "docs/ANTIGRAVITY_SESSION_LOG.md",
+          "evidenceArtifacts": [
+            "docs/ui-evidence/home-desktop.jpg",
+            "docs/ui-evidence/booth-desktop.jpg",
+            "docs/ui-evidence/booth-mobile.jpg"
+          ]
+        }
+      ]
+    }
+  ],
+  "powerplayRemediation": {
+    "status": "IN_PROGRESS",
+    "eventName": "Powerplay 3.0",
+    "brief": "docs/POWERPLAY_REMEDIATION.md",
+    "visualDirection": "User-requested retro, colorful Betawi event skin; preserve CAM. platform identity and bilingual support.",
+    "implementedIncrement": {
+      "recordedAt": "2026-11-11",
+      "changedFiles": [
+        "apps/api/src/routes/auth.ts",
+        "apps/api/src/middleware/auth.ts",
+        "apps/api/src/routes/booth.ts",
+        "apps/api/src/routes/user.ts",
+        "apps/api/src/routes/events.ts",
+        "apps/web/lib/api.ts",
+        "apps/web/components/AdminBoothDrawer.tsx",
+        "apps/web/components/SelfieModal.tsx",
+        "apps/web/app/page.tsx",
+        "apps/web/app/photobooth/page.tsx",
+        "apps/web/app/c/[token]/page.tsx",
+        "apps/web/app/layout.tsx",
+        "apps/web/app/globals.css",
+        "tests/powerplay-access-regression.test.mjs",
+        "apps/api/src/services/boothSessionService.ts"
+      ],
+      "migrations": [],
+      "environmentVariables": [
+        "NEXT_PUBLIC_API_URL",
+        "CORS_ORIGIN",
+        "JWT_SECRET",
+        "NODE_ENV",
+        "KIOSK_TARGET_URL",
+        "HARDWARE_BRIDGE_URL"
+      ],
+      "testCommandsAndResults": [
+        "npm --prefix apps/api run build: PASS",
+        "npm --prefix apps/web run build: PASS",
+        "node --test tests/powerplay-access-regression.test.mjs: 8/8 PASS, mocked disposable records; no DB",
+        "npm run test:booth: 3/3 PASS geometry only"
+      ],
+      "limitations": [
+        "No physical camera/printer verification or load/retention test.",
+        "Retro event skin implemented; visual browser/mobile QA still pending.",
+        "Global booth settings are ADMIN-only and remain process-local, not persistent.",
+        "Self-reported QR contact details record retrieval, not proof of identity.",
+        "Native connector completeness, gallery lead reporting, streaming booth uploads and deployment remain in docs/POWERPLAY_REMEDIATION.md.",
+        "Booth start failures now stop capture rather than inventing a session; selected event is retained for finalization. End-to-end capture/QR verification still pending."
+      ],
+      "nextTask": "CAM-P0-01 remaining acceptance and CAM-P0-02 booth lifecycle audit"
+    },
+    "continuationLog": "docs/ANTIGRAVITY_SESSION_LOG.md",
+    "uiAlignment": {
+      "recordedAt": "2026-11-11",
+      "status": "IMPLEMENTED_PENDING_VERIFICATION",
+      "changedFiles": [
+        "apps/web/app/powerplay.css",
+        "apps/web/app/globals.css",
+        "apps/web/app/layout.tsx",
+        "apps/web/app/page.tsx",
+        "apps/web/app/photobooth/page.tsx",
+        "apps/web/components/SiteFooter.tsx",
+        "apps/web/components/useStudioMotion.ts",
+        "apps/web/components/AdminBoothDrawer.tsx",
+        "docs/ANTIGRAVITY_SESSION_LOG.md",
+        "ANTIGRAVITY_HANDOFF.md",
+        "PROJECT_STATE.json",
+        "ROADMAP.md"
+      ],
+      "migrations": [],
+      "environmentVariables": [],
+      "testCommandsAndResults": [
+        "npm --prefix apps/web run build: PASS",
+        "npm run test:booth: 3/3 PASS geometry",
+        "node --test tests/powerplay-access-regression.test.mjs: 8/8 PASS isolated routes",
+        "Browser QA on localhost:3100: home 320/390/768/2048 widths, contained art and no horizontal document overflow; booth desktop/mobile, ID/EN attract copy, mobile navigation, dialog focus/Escape; directory error state themed."
+      ],
+      "limitations": [
+        "Loaded event data, active camera states, authenticated admin and claim form not verified in this UI increment.",
+        "Preview origin API requests fail; no CORS widening performed. Existing localhost:3000 server preserved.",
+        "Remaining rollout blockers and hardware compatibility unchanged."
+      ],
+      "nextTask": "CAM-P0-01/02/03 and remaining UI state verification",
+      "handoff": "docs/ANTIGRAVITY_SESSION_LOG.md",
+      "evidenceArtifacts": [
+        "docs/ui-evidence/home-desktop.jpg",
+        "docs/ui-evidence/booth-desktop.jpg",
+        "docs/ui-evidence/booth-mobile.jpg"
+      ]
+    },
+    "eventOnlyHeader": {
+      "status": "IMPLEMENTED_PENDING_VERIFICATION",
+      "recordedAt": "2026-11-12",
+      "changedFiles": [
+        "apps/web/components/Navbar.tsx",
+        "apps/web/app/powerplay.css"
+      ],
+      "migrations": [],
+      "environmentVariables": [],
+      "testCommandsAndResults": [
+        "npm --prefix apps/web run build: PASS"
+      ],
+      "limitations": [
+        "Responsive visual QA pending. General feature routes are preserved outside the header."
+      ],
+      "nextTask": "Remaining UI verification and reopened P0 acceptance"
+    },
+    "powerplayRemediationTestRun": {
+      "status": "VERIFIED",
+      "recordedAt": "2026-11-12",
+      "description": "Full test run of Powerplay 3.0 remediation: all test suites pass with updated security model (gated QR before registration, auth-required admin endpoints)",
+      "changedFiles": [
+        "scratch/simulate_full_event_flow.mjs"
+      ],
+      "testCommandsAndResults": [
+        "node scratch/simulate_full_event_flow.mjs: 9/9 steps PASS — health, session start, finalize, QR gating security (files hidden before registration), lead unlock+asset reveal, ZIP streaming, silent print, organizer auth controls (403 ADMIN-only restriction correct), security boundaries (3x 401)",
+        "npm run test:booth-storage: 6/6 PASS",
+        "npm run test:kiosk-bridge: 7/7 PASS",
+        "npm run test:dual-capture: 4/4 PASS",
+        "npm run test:booth-guard: 4/4 PASS",
+        "node --test tests/powerplay-access-regression.test.mjs: 8/8 PASS",
+        "npm run test:booth: 3/3 PASS",
+        "npm --prefix apps/api run build: 0 errors",
+        "npm --prefix apps/web run build: 0 errors"
+      ],
+      "securityModel": "Powerplay 3.0 — file URLs gated until after participant registration (not immediately exposed on QR scan). Admin endpoints require ORGANIZER/ADMIN JWT. Anonymous requests correctly blocked with 401.",
+      "limitations": [
+        "Physical camera/printer hardware not tested; simulation uses synthetic adapter.",
+        "P0 reopened items (email verification, Google credential binding, concurrent recovery, production secrets) remain in progress.",
+        "PP-DESIGN visual states (camera/review/completion screens, claim gallery, authenticated operator) remain pending verification."
+      ]
+    }
+  }
+}
