@@ -33,35 +33,33 @@ class OpenCVFallbackAdapter(BaseCameraAdapter):
         self._observed_fps: float = 30.0
         self._device_name: str = "Webcam / HDMI Capture"
 
-    async def connect(self) -> bool:
+    async def connect(self, allow_synthetic: bool = False) -> bool:
         """
-        Connect to camera.
-        If USE_PHYSICAL_WEBCAM is not '1', defaults to synthetic simulator
-        so the host webcam is NOT locked and remains free for browser Web photobooth.
+        Connect to physical webcam, HDMI capture card, or DirectShow video source.
+        Only activates synthetic simulator if explicitly requested via allow_synthetic=True
+        or PHOTOBOOTH_ALLOW_SYNTHETIC='1'.
         """
-        # If physical webcam is not explicitly requested, use non-blocking synthetic mode
-        use_physical = os.environ.get("USE_PHYSICAL_WEBCAM", "0") == "1"
-
-        if use_physical:
+        # 1. Probe for real physical video device (indices 0, 1, 2)
+        backend = cv2.CAP_DSHOW if os.name == 'nt' else cv2.CAP_ANY
+        for idx in range(3):
             try:
-                # Try opening device index (using DSHOW on Windows if available)
-                if os.name == 'nt':
-                    self.cap = cv2.VideoCapture(self.device_index, cv2.CAP_DSHOW)
-                else:
-                    self.cap = cv2.VideoCapture(self.device_index)
-
-                if self.cap and self.cap.isOpened():
-                    self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
-                    self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
-                    self.cap.set(cv2.CAP_PROP_FPS, self.target_fps)
-                    self.use_synthetic = False
-                    self._is_connected = True
-                    self._device_name = f"OpenCV VideoCapture (Device {self.device_index})"
-                    return True
+                cap = cv2.VideoCapture(idx, backend)
+                if cap and cap.isOpened():
+                    ret, test_frame = cap.read()
+                    if ret and test_frame is not None and test_frame.size > 0:
+                        cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
+                        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
+                        cap.set(cv2.CAP_PROP_FPS, self.target_fps)
+                        self.device_index = idx
+                        self.cap = cap
+                        self.use_synthetic = False
+                        self._is_connected = True
+                        self._device_name = f"DirectShow Video Device #{idx} ({self.width}x{self.height})"
+                        return True
+                    cap.release()
             except Exception:
                 pass
 
-        # Fallback to high-quality synthetic simulation mode (zero webcam locking)
         if self.cap:
             try:
                 self.cap.release()
@@ -69,10 +67,18 @@ class OpenCVFallbackAdapter(BaseCameraAdapter):
                 pass
             self.cap = None
 
-        self.use_synthetic = True
-        self._is_connected = True
-        self._device_name = "CAM. Synthetic Kiosk Camera Simulator (Passive)"
-        return True
+        # 2. Only if explicit synthetic simulator is requested (e.g. unit tests / mock mode)
+        if allow_synthetic or os.environ.get("PHOTOBOOTH_ALLOW_SYNTHETIC") == "1":
+            self.use_synthetic = True
+            self._is_connected = True
+            self._device_name = "CAM. Synthetic Kiosk Camera Simulator (Dev Test Mode)"
+            return True
+
+        # 3. Otherwise: NO physical camera connected!
+        self.use_synthetic = False
+        self._is_connected = False
+        self._device_name = "Tidak Ada Kamera Terdeteksi (Disconnected)"
+        return False
 
     async def disconnect(self) -> None:
         """Release video capture device."""
@@ -130,14 +136,15 @@ class OpenCVFallbackAdapter(BaseCameraAdapter):
         if not self._is_connected:
             return None
 
-        if self.use_synthetic or self.cap is None:
+        if self.use_synthetic:
             return self._generate_synthetic_frame()
 
-        ret, frame = self.cap.read()
-        if not ret or frame is None:
-            return self._generate_synthetic_frame()
+        if self.cap is not None and self.cap.isOpened():
+            ret, frame = self.cap.read()
+            if ret and frame is not None:
+                return frame
 
-        return frame
+        return None
 
     async def stream_live_view(self) -> AsyncGenerator[bytes, None]:
         """Stream MJPEG frames at target fps and buffer to ring buffer."""
@@ -169,17 +176,28 @@ class OpenCVFallbackAdapter(BaseCameraAdapter):
         generate_clip: bool = True
     ) -> CameraCaptureResult:
         """
-        Freeze live view briefly, acquire high-res still image, write to disk,
-        generate quick thumbnail, and compile 1.5s live boomerang clip.
+        Acquire high-res still image, write to disk, generate quick thumbnail,
+        and compile live boomerang clip. Fails if hardware is disconnected.
         """
+        if not self._is_connected:
+            return CameraCaptureResult(
+                success=False,
+                image_path="",
+                error="Kamera fisik tidak terhubung. Periksa kabel USB kamera atau webcam."
+            )
+
         self._is_capturing = True
         try:
-            # Let momentary shutter pause simulate hardware shutter lock
+            # Momentary shutter pause
             await asyncio.sleep(0.05)
 
             frame = self._read_frame()
             if frame is None:
-                frame = self._generate_synthetic_frame()
+                return CameraCaptureResult(
+                    success=False,
+                    image_path="",
+                    error="Gagal mengambil frame dari sensor kamera: perangkat kamera tidak merespons."
+                )
 
             # Resize to target high-res dimensions (e.g. 1920x1080 or native 3000x2000)
             high_res = cv2.resize(frame, (1920, 1080), interpolation=cv2.INTER_LANCZOS4)

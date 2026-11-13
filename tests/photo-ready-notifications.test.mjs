@@ -1,8 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execSync } from 'node:child_process';
+import { prisma } from '../apps/api/dist/prisma.js';
 
 const API_BASE = 'http://localhost:4000';
+
+const VEC = '[' + Array(512).fill('0.04419').join(',') + ']';
+
+async function enrollTestFace(userId, mediaId) {
+  await prisma.$executeRawUnsafe(`UPDATE users SET has_scanned_face = true, face_embedding = '${VEC}'::vector WHERE id = '${userId}'`);
+  await prisma.$executeRawUnsafe(`INSERT INTO media_faces (media_id, embedding) VALUES (${mediaId}, '${VEC}'::vector)`);
+  await prisma.media.update({ where: { id: mediaId }, data: { aiStatus: 'DONE' } });
+}
 
 const uid = Date.now().toString(36) + Math.random().toString(36).substring(2, 6);
 
@@ -56,9 +64,9 @@ const ONE_PIXEL_PNG = Buffer.from(
 
 test('Setup: Register Org, Alice (verified), Bob, Charlie (unverified), create events & media', async () => {
   // Reset any leftover scanned face embeddings from previous test suites on mock test accounts
-  execSync(
-    `python -c "import psycopg; conn = psycopg.connect('postgresql://postgres:postgres@localhost:5432/event_gallery'); conn.execute(\\"UPDATE users SET has_scanned_face = false, face_embedding = NULL WHERE email LIKE '%_notif_%@cam-test.local'\\"); conn.commit()"`
-  );
+  try {
+    await prisma.$executeRawUnsafe(`UPDATE users SET has_scanned_face = false, face_embedding = NULL WHERE email LIKE '%_notif_%@cam-test.local'`);
+  } catch {}
 
   // 1. Organizer
   const resOrg = await fetch(`${API_BASE}/api/auth/register`, {
@@ -89,9 +97,10 @@ test('Setup: Register Org, Alice (verified), Bob, Charlie (unverified), create e
   tokenAlice = dataAlice.token;
   userAlice = dataAlice.user;
 
-  execSync(
-    `python -c "import psycopg; conn = psycopg.connect('postgresql://postgres:postgres@localhost:5432/event_gallery'); conn.execute(\\"UPDATE users SET is_email_verified = true WHERE id = '${userAlice.id}'\\"); conn.commit()"`
-  );
+  await prisma.user.update({
+    where: { id: userAlice.id },
+    data: { isEmailVerified: true },
+  });
 
   // 3. Bob
   const resBob = await fetch(`${API_BASE}/api/auth/register`, {
@@ -210,11 +219,11 @@ test('1. Consent Verification: Only users with active FACE_ENROLLMENT consent re
   assert.equal(resConsentBob.status, 200);
 
   // Enroll Alice's synthetic face on photoA1 and photoA2
-  execSync(`python scratch/enroll_test_face.py ${userAlice.id} ${photoA1Id}`);
-  execSync(`python scratch/enroll_test_face.py ${userAlice.id} ${photoA2Id}`);
+  await enrollTestFace(userAlice.id, photoA1Id);
+  await enrollTestFace(userAlice.id, photoA2Id);
 
   // Enroll Bob's face on photoA1 as well
-  execSync(`python scratch/enroll_test_face.py ${userBob.id} ${photoA1Id}`);
+  await enrollTestFace(userBob.id, photoA1Id);
 
   // Trigger match notification evaluation for Event A
   const resTrigger = await fetch(`${API_BASE}/api/notifications/events/${eventA.slug}/trigger-matches`, {
@@ -366,7 +375,7 @@ test('6. Permission and Retention Checks at Send Time and View Time', async () =
   // 6a. Send-time permission check:
   // Alice is NOT a member of Private Event B.
   // Index Alice's face on photoPrivId in Event B.
-  execSync(`python scratch/enroll_test_face.py ${userAlice.id} ${photoPrivId}`);
+  await enrollTestFace(userAlice.id, photoPrivId);
 
   // Trigger match evaluation for Private Event B
   const resTriggerB = await fetch(`${API_BASE}/api/notifications/events/${eventPrivateB.slug}/trigger-matches`, {

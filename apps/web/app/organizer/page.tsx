@@ -38,6 +38,20 @@ import {
   Download,
   Eye,
   FileSpreadsheet,
+  FolderArchive,
+  FolderOpen,
+  Folder,
+  History,
+  Printer,
+  Play,
+  Video,
+  Trash2,
+  Edit3,
+  Filter,
+  Search,
+  Film,
+  Copy,
+  CheckCircle,
 } from 'lucide-react';
 import Navbar from '../../components/Navbar';
 import UserAuthModal from '../../components/UserAuthModal';
@@ -75,6 +89,13 @@ import {
   getEventAnalytics,
   EventAnalyticsResponse,
   getBoothLeads,
+  getBoothHistory,
+  recordPrintJob,
+  updateEvent,
+  deleteMedia,
+  getEventMedia,
+  BoothSessionHistoryItem,
+  MediaItem,
 } from '../../lib/api';
 
 export default function OrganizerDashboardPage() {
@@ -101,10 +122,174 @@ function OrganizerDashboardContent() {
   const [collections, setCollections] = useState<CollectionItem[]>([]);
   const [loading, setLoading] = useState(true);
 
-  // Active view tab: 'events' | 'collections' | 'upload' | 'queue' | 'leads'
-  const [activeTab, setActiveTab] = useState<'events' | 'collections' | 'upload' | 'queue' | 'leads'>(
+  // Active view tab: 'events' | 'history' | 'collections' | 'upload' | 'queue' | 'leads'
+  const [activeTab, setActiveTab] = useState<'events' | 'history' | 'collections' | 'upload' | 'queue' | 'leads'>(
     preselectedEventSlug ? 'upload' : 'events'
   );
+
+  // Booth History state
+  const [boothHistory, setBoothHistory] = useState<BoothSessionHistoryItem[]>([]);
+  const [loadingHistory, setLoadingHistory] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [historyFilterEvent, setHistoryFilterEvent] = useState<string>('all');
+  const [historyFilterStatus, setHistoryFilterStatus] = useState<'all' | 'unlocked' | 'locked'>('all');
+  const [historySearch, setHistorySearch] = useState<string>('');
+  const [historyViewMode, setHistoryViewMode] = useState<'grid' | 'table'>('grid');
+  const [selectedSessionPreview, setSelectedSessionPreview] = useState<BoothSessionHistoryItem | null>(null);
+  const [previewActiveTab, setPreviewActiveTab] = useState<'strip' | 'video' | 'gif' | 'takes' | 'folder'>('strip');
+  const [reprintingSessionId, setReprintingSessionId] = useState<string | null>(null);
+  const [reprintMessage, setReprintMessage] = useState<{ id: string; text: string; error?: boolean } | null>(null);
+  const [copiedTokenSessionId, setCopiedTokenSessionId] = useState<string | null>(null);
+
+  const loadHistoryData = async () => {
+    setLoadingHistory(true);
+    setHistoryError(null);
+    try {
+      const data = await getBoothHistory();
+      setBoothHistory(data || []);
+    } catch (err: any) {
+      setHistoryError(err.message || 'Gagal memuat riwayat photobooth.');
+    } finally {
+      setLoadingHistory(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === 'history') {
+      loadHistoryData();
+    }
+  }, [activeTab]);
+
+  const handleRecordReprint = async (sessionId: string) => {
+    setReprintingSessionId(sessionId);
+    setReprintMessage(null);
+    try {
+      await recordPrintJob(sessionId, 1);
+      setBoothHistory(prev =>
+        prev.map(s => (s.sessionId === sessionId ? { ...s, printCount: (s.printCount || 0) + 1 } : s))
+      );
+      if (selectedSessionPreview && selectedSessionPreview.sessionId === sessionId) {
+        setSelectedSessionPreview(prev => (prev ? { ...prev, printCount: (prev.printCount || 0) + 1 } : null));
+      }
+      setReprintMessage({ id: sessionId, text: 'Cetak ulang berhasil dicatat (+1)!' });
+    } catch (err: any) {
+      setReprintMessage({ id: sessionId, text: err.message || 'Gagal mencatat cetak ulang.', error: true });
+    } finally {
+      setReprintingSessionId(null);
+    }
+  };
+
+  // Edit Event state
+  const [editingEvent, setEditingEvent] = useState<EventItem | null>(null);
+  const [editEventForm, setEditEventForm] = useState({
+    title: '',
+    description: '',
+    location: '',
+    date: '',
+    coverUrl: '',
+    accessMode: 'PUBLIC' as 'PUBLIC' | 'UNLISTED' | 'INVITED_ONLY',
+  });
+  const [savingEditEvent, setSavingEditEvent] = useState(false);
+  const [editEventError, setEditEventError] = useState<string | null>(null);
+
+  const openEditEventModal = (ev: EventItem) => {
+    setEditingEvent(ev);
+    setEditEventError(null);
+    setEditEventForm({
+      title: ev.title,
+      description: ev.description || '',
+      location: ev.location || '',
+      date: ev.date ? new Date(ev.date).toISOString().slice(0, 10) : '',
+      coverUrl: ev.coverUrl || '',
+      accessMode: ev.accessMode || 'PUBLIC',
+    });
+  };
+
+  const handleSaveEditEvent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingEvent) return;
+    setSavingEditEvent(true);
+    setEditEventError(null);
+    try {
+      const updated = await updateEvent(editingEvent.slug, {
+        title: editEventForm.title,
+        description: editEventForm.description,
+        location: editEventForm.location,
+        date: editEventForm.date ? new Date(editEventForm.date).toISOString() : undefined,
+        coverUrl: editEventForm.coverUrl || undefined,
+        accessMode: editEventForm.accessMode,
+      });
+      setEvents(prev => prev.map(ev => (ev.id === editingEvent.id ? { ...ev, ...updated } : ev)));
+      setEditingEvent(null);
+      setNotice({ text: 'Acara berhasil diperbarui!', error: false });
+    } catch (err: any) {
+      setEditEventError(err.message || 'Gagal memperbarui acara.');
+    } finally {
+      setSavingEditEvent(false);
+    }
+  };
+
+  // Manage Event Media state
+  const [managingMediaEvent, setManagingMediaEvent] = useState<EventItem | null>(null);
+  const [eventMediaList, setEventMediaList] = useState<MediaItem[]>([]);
+  const [loadingEventMedia, setLoadingEventMedia] = useState(false);
+  const [deletingMediaId, setDeletingMediaId] = useState<number | null>(null);
+  const [settingCoverMediaId, setSettingCoverMediaId] = useState<number | null>(null);
+  const [eventMediaMessage, setEventMediaMessage] = useState<{ text: string; error?: boolean } | null>(null);
+
+  const openManageMediaModal = async (ev: EventItem) => {
+    setManagingMediaEvent(ev);
+    setEventMediaMessage(null);
+    setLoadingEventMedia(true);
+    try {
+      const res = await getEventMedia(ev.slug, 1, 100);
+      setEventMediaList(res.items || []);
+    } catch (err: any) {
+      setEventMediaMessage({ text: err.message || 'Gagal memuat foto event.', error: true });
+    } finally {
+      setLoadingEventMedia(false);
+    }
+  };
+
+  const handleDeleteMedia = async (mediaId: number) => {
+    if (!confirm('Apakah Anda yakin ingin menghapus foto ini secara permanen?')) return;
+    setDeletingMediaId(mediaId);
+    try {
+      await deleteMedia(mediaId);
+      setEventMediaList(prev => prev.filter(m => m.id !== mediaId));
+      if (managingMediaEvent) {
+        setEvents(prev =>
+          prev.map(ev =>
+            ev.id === managingMediaEvent.id ? { ...ev, mediaCount: Math.max(0, (ev.mediaCount || 1) - 1) } : ev
+          )
+        );
+      }
+      setEventMediaMessage({ text: 'Foto berhasil dihapus.', error: false });
+    } catch (err: any) {
+      setEventMediaMessage({ text: err.message || 'Gagal menghapus foto.', error: true });
+    } finally {
+      setDeletingMediaId(null);
+    }
+  };
+
+  const handleSetCoverPhoto = async (mediaUrl: string, mediaId: number) => {
+    if (!managingMediaEvent) return;
+    setSettingCoverMediaId(mediaId);
+    try {
+      const updated = await updateEvent(managingMediaEvent.slug, { coverUrl: mediaUrl });
+      setEvents(prev =>
+        prev.map(ev =>
+          ev.id === managingMediaEvent.id ? { ...ev, coverUrl: updated.coverUrl || mediaUrl } : ev
+        )
+      );
+      setManagingMediaEvent(prev => (prev ? { ...prev, coverUrl: updated.coverUrl || mediaUrl } : null));
+      setEventMediaMessage({ text: 'Cover acara berhasil diperbarui!', error: false });
+    } catch (err: any) {
+      setEventMediaMessage({ text: err.message || 'Gagal mengatur cover acara.', error: true });
+    } finally {
+      setSettingCoverMediaId(null);
+    }
+  };
 
   // Leads state
   const [selectedLeadsEventId, setSelectedLeadsEventId] = useState<string>('');
@@ -236,10 +421,11 @@ function OrganizerDashboardContent() {
 
   const loadData = () => {
     setLoading(true);
-    Promise.all([getEvents(), getCollections()])
-      .then(([evs, cols]) => {
+    Promise.all([getEvents(), getCollections(), getBoothHistory().catch(() => [])])
+      .then(([evs, cols, history]) => {
         setEvents(evs);
         setCollections(cols);
+        setBoothHistory(history || []);
         if (!selectedUploadEventSlug && evs.length > 0) {
           setSelectedUploadEventSlug(evs[0].slug);
         }
@@ -251,17 +437,27 @@ function OrganizerDashboardContent() {
       .finally(() => setLoading(false));
   };
 
-  const loadQueueData = async (slug: string) => {
+  const loadQueueData = async (slug: string, isSilent = false) => {
     if (!slug) return;
-    setLoadingQueue(true);
+    if (!isSilent) setLoadingQueue(true);
     try {
       const q = await getEventQueue(slug);
       setEventQueue(q);
     } catch (e: any) {
       console.warn('Could not load event queue:', e);
     } finally {
-      setLoadingQueue(false);
+      if (!isSilent) setLoadingQueue(false);
     }
+  };
+
+  const getAuthedMediaUrl = (url: string | null | undefined) => {
+    if (!url) return '';
+    const base = url.startsWith('http') ? url : `${API_BASE}${url}`;
+    const token = getAuthToken();
+    if (!token) return base;
+    return base.includes('?')
+      ? `${base}&auth_token=${encodeURIComponent(token)}`
+      : `${base}?auth_token=${encodeURIComponent(token)}`;
   };
 
   useEffect(() => {
@@ -280,8 +476,8 @@ function OrganizerDashboardContent() {
     if (activeTab === 'queue' && queueEventSlug) {
       loadQueueData(queueEventSlug);
       const timer = setInterval(() => {
-        loadQueueData(queueEventSlug);
-      }, 3000);
+        loadQueueData(queueEventSlug, true);
+      }, 4000);
       return () => clearInterval(timer);
     }
   }, [activeTab, queueEventSlug]);
@@ -644,6 +840,74 @@ function OrganizerDashboardContent() {
     }
   };
 
+  const filteredHistory = boothHistory.filter((s) => {
+    if (historyFilterEvent !== 'all' && s.event?.id !== historyFilterEvent && s.event?.slug !== historyFilterEvent) {
+      return false;
+    }
+    if (historyFilterStatus === 'unlocked' && !s.isUnlocked) {
+      return false;
+    }
+    if (historyFilterStatus === 'locked' && s.isUnlocked) {
+      return false;
+    }
+    if (historySearch.trim()) {
+      const q = historySearch.toLowerCase().trim();
+      const matchSession = s.sessionId?.toLowerCase().includes(q);
+      const matchLeadName = s.lead?.name?.toLowerCase().includes(q);
+      const matchLeadPhone = s.lead?.phone?.includes(q);
+      const matchEvent = s.event?.title?.toLowerCase().includes(q);
+      if (!matchSession && !matchLeadName && !matchLeadPhone && !matchEvent) {
+        return false;
+      }
+    }
+    return true;
+  });
+
+  const exportHistoryCSV = () => {
+    if (!filteredHistory.length) return;
+    const headers = [
+      'Session ID',
+      'Acara',
+      'Waktu Dibuat',
+      'Mode',
+      'Layout',
+      'Filter Tone',
+      'Status Klaim',
+      'Nama Peserta',
+      'No WhatsApp',
+      'Email',
+      'Gender',
+      'Jumlah Cetak',
+      'URL Strip',
+      'URL Video',
+    ];
+    const rows = filteredHistory.map((s) => [
+      `"${s.sessionId}"`,
+      `"${s.event?.title || ''}"`,
+      `"${new Date(s.createdAt).toLocaleString('id-ID')}"`,
+      `"${s.mode}"`,
+      `"${s.layout}"`,
+      `"${s.filterType || 'normal'}"`,
+      `"${s.isUnlocked ? 'Terklaim' : 'Belum Diklaim'}"`,
+      `"${s.lead?.name || ''}"`,
+      `"${s.lead?.phone || ''}"`,
+      `"${s.lead?.email || ''}"`,
+      `"${s.lead?.gender || ''}"`,
+      `"${s.printCount || 0}"`,
+      `"${s.stripUrl ? `${API_BASE}${s.stripUrl}` : ''}"`,
+      `"${s.videoUrl ? `${API_BASE}${s.videoUrl}` : ''}"`,
+    ]);
+    const csvContent =
+      'data:text/csv;charset=utf-8,\uFEFF' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+    const encodedUri = encodeURI(csvContent);
+    const link = document.createElement('a');
+    link.setAttribute('href', encodedUri);
+    link.setAttribute('download', `cam_photobooth_history_${new Date().toISOString().slice(0, 10)}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
   return (
     <main className="cam-page cam-existing-page min-h-screen bg-[#F3F7FC] text-[#223751] font-sans pb-28">
       <Navbar user={user} onOpenAuth={() => setShowAuthModal(true)} onOpenSelfie={handleOpenBooth} />
@@ -699,6 +963,16 @@ function OrganizerDashboardContent() {
                 {events.reduce((acc, ev) => acc + (ev.mediaCount || 0), 0)}
               </span>
             </div>
+            <div>
+              <span className="text-gray-400 uppercase tracking-widest block text-[10px]">{t("Sesi Photobooth")}</span>
+              <span className="text-xl font-bold text-[#223751]">{boothHistory.length}</span>
+            </div>
+            <div>
+              <span className="text-gray-400 uppercase tracking-widest block text-[10px]">{t("Total Cetak")}</span>
+              <span className="text-xl font-bold text-[#223751]">
+                {boothHistory.reduce((acc, s) => acc + (s.printCount || 0), 0)}
+              </span>
+            </div>
           </div>
         </div>
       </section>
@@ -706,10 +980,10 @@ function OrganizerDashboardContent() {
       {/* Main Container */}
       <div className="max-w-7xl mx-auto px-6 mt-8">
         {/* Navigation Tabs */}
-        <div className="flex items-center gap-3 border-b border-[#223751]/15 pb-4 mb-8">
+        <div className="flex items-center gap-3 border-b border-[#223751]/15 pb-4 mb-8 overflow-x-auto scrollbar-none">
           <button
             onClick={() => setActiveTab('events')}
-            className={`px-5 py-2.5 rounded text-xs font-mono uppercase tracking-wider transition-all flex items-center gap-2 ${
+            className={`px-5 py-2.5 rounded text-xs font-mono uppercase tracking-wider transition-all flex items-center gap-2 shrink-0 ${
               activeTab === 'events'
                 ? 'bg-[#223751] text-white shadow-sm'
                 : 'bg-white/80 text-gray-600 hover:text-[#223751] hover:bg-white'
@@ -720,8 +994,20 @@ function OrganizerDashboardContent() {
           </button>
 
           <button
+            onClick={() => setActiveTab('history')}
+            className={`px-5 py-2.5 rounded text-xs font-mono uppercase tracking-wider transition-all flex items-center gap-2 shrink-0 ${
+              activeTab === 'history'
+                ? 'bg-[#223751] text-white shadow-sm'
+                : 'bg-white/80 text-gray-600 hover:text-[#223751] hover:bg-white'
+            }`}
+          >
+            <History size={15} />
+            <span>{t("Riwayat Photobooth (")}{boothHistory.length})</span>
+          </button>
+
+          <button
             onClick={() => setActiveTab('collections')}
-            className={`px-5 py-2.5 rounded text-xs font-mono uppercase tracking-wider transition-all flex items-center gap-2 ${
+            className={`px-5 py-2.5 rounded text-xs font-mono uppercase tracking-wider transition-all flex items-center gap-2 shrink-0 ${
               activeTab === 'collections'
                 ? 'bg-[#223751] text-white shadow-sm'
                 : 'bg-white/80 text-gray-600 hover:text-[#223751] hover:bg-white'
@@ -733,7 +1019,7 @@ function OrganizerDashboardContent() {
 
           <button
             onClick={() => setActiveTab('upload')}
-            className={`px-5 py-2.5 rounded text-xs font-mono uppercase tracking-wider transition-all flex items-center gap-2 ${
+            className={`px-5 py-2.5 rounded text-xs font-mono uppercase tracking-wider transition-all flex items-center gap-2 shrink-0 ${
               activeTab === 'upload'
                 ? 'bg-[#223751] text-white shadow-sm'
                 : 'bg-white/80 text-gray-600 hover:text-[#223751] hover:bg-white'
@@ -745,7 +1031,7 @@ function OrganizerDashboardContent() {
 
           <button
             onClick={() => setActiveTab('queue')}
-            className={`px-5 py-2.5 rounded text-xs font-mono uppercase tracking-wider transition-all flex items-center gap-2 ${
+            className={`px-5 py-2.5 rounded text-xs font-mono uppercase tracking-wider transition-all flex items-center gap-2 shrink-0 ${
               activeTab === 'queue'
                 ? 'bg-[#223751] text-white shadow-sm'
                 : 'bg-white/80 text-gray-600 hover:text-[#223751] hover:bg-white'
@@ -757,7 +1043,7 @@ function OrganizerDashboardContent() {
 
           <button
             onClick={() => setActiveTab('leads')}
-            className={`px-5 py-2.5 rounded text-xs font-mono uppercase tracking-wider transition-all flex items-center gap-2 ${
+            className={`px-5 py-2.5 rounded text-xs font-mono uppercase tracking-wider transition-all flex items-center gap-2 shrink-0 ${
               activeTab === 'leads'
                 ? 'bg-[#223751] text-white shadow-sm'
                 : 'bg-white/80 text-gray-600 hover:text-[#223751] hover:bg-white'
@@ -878,7 +1164,25 @@ function OrganizerDashboardContent() {
                         <ArrowUpRight size={13} />
                       </Link>
 
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                        <button
+                          onClick={() => openEditEventModal(ev)}
+                          className="px-2.5 py-1.5 border border-[#223751]/20 bg-white hover:bg-gray-100 rounded flex items-center gap-1 transition-colors text-gray-700"
+                          title={t("Edit detail & cover acara")}
+                        >
+                          <Edit3 size={13} />
+                          <span className="hidden sm:inline">{t("Edit")}</span>
+                        </button>
+
+                        <button
+                          onClick={() => openManageMediaModal(ev)}
+                          className="px-2.5 py-1.5 border border-[#223751]/20 bg-white hover:bg-gray-100 rounded flex items-center gap-1 transition-colors text-gray-700"
+                          title={t("Kelola foto & cover acara")}
+                        >
+                          <ImageIcon size={13} />
+                          <span className="hidden sm:inline">{t("Foto")}</span>
+                        </button>
+
                         <button
                           onClick={() => openAnalyticsModal(ev)}
                           className="px-2.5 py-1.5 border border-[#223751]/20 bg-white hover:bg-gray-100 rounded flex items-center gap-1 transition-colors"
@@ -951,6 +1255,452 @@ function OrganizerDashboardContent() {
                     </div>
                   </div>
                 ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB: PHOTOBOOTH HISTORY */}
+        {activeTab === 'history' && (
+          <div className="space-y-6">
+            {/* Top Toolbar & Summary */}
+            <div className="bg-white rounded-xl border border-[#223751]/10 p-6 shadow-sm">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-6 border-b border-gray-100">
+                <div>
+                  <div className="flex items-center gap-2 mb-1">
+                    <span className="px-2 py-0.5 bg-[#FFCF36] text-[#223751] font-bold text-[10px] font-mono uppercase tracking-wider rounded">
+                      POWERPLAY 3.0 MONITOR
+                    </span>
+                    <h2 className="text-lg font-serif font-semibold text-[#223751]">
+                      {t("Riwayat Sesi Photobooth")}
+                    </h2>
+                  </div>
+                  <p className="text-xs text-gray-500 font-sans">
+                    {t("Pantau hasil foto strip HD, rekaman strip video 30 FPS, data leads peserta, dan kontrol cetak ulang fisik.")}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2 flex-wrap">
+                  <Link
+                    href="/photobooth"
+                    className="px-3.5 py-2 bg-[#223751] hover:bg-[#304b70] text-white rounded text-xs font-mono flex items-center gap-1.5 shadow-sm transition-all"
+                  >
+                    <Camera size={14} />
+                    <span>{t("Buka Stand Booth")}</span>
+                    <ArrowUpRight size={13} />
+                  </Link>
+
+                  <button
+                    onClick={exportHistoryCSV}
+                    disabled={filteredHistory.length === 0}
+                    className="px-3.5 py-2 border border-[#223751]/20 bg-white hover:bg-gray-50 text-gray-700 rounded text-xs font-mono flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                  >
+                    <FileSpreadsheet size={14} />
+                    <span>{t("Export CSV")}</span>
+                  </button>
+
+                  <button
+                    onClick={loadHistoryData}
+                    disabled={loadingHistory}
+                    className="p-2 border border-[#223751]/20 bg-white hover:bg-gray-50 text-gray-700 rounded transition-colors"
+                    title={t("Muat ulang riwayat")}
+                  >
+                    <RefreshCw size={14} className={loadingHistory ? 'animate-spin' : ''} />
+                  </button>
+                </div>
+              </div>
+
+              {/* Mini Stats Bar */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-6">
+                <div className="p-3.5 bg-gray-50 rounded-lg border border-gray-100">
+                  <span className="text-[10px] font-mono uppercase tracking-wider text-gray-500 block">Total Sesi</span>
+                  <span className="text-xl font-bold font-mono text-[#223751]">{boothHistory.length}</span>
+                </div>
+                <div className="p-3.5 bg-emerald-50 rounded-lg border border-emerald-100">
+                  <span className="text-[10px] font-mono uppercase tracking-wider text-emerald-700 block">Terklaim (Data Terisi)</span>
+                  <span className="text-xl font-bold font-mono text-emerald-800">
+                    {boothHistory.filter(s => s.isUnlocked).length}
+                  </span>
+                </div>
+                <div className="p-3.5 bg-amber-50 rounded-lg border border-amber-100">
+                  <span className="text-[10px] font-mono uppercase tracking-wider text-amber-700 block">Total Cetak Fisik</span>
+                  <span className="text-xl font-bold font-mono text-amber-900">
+                    {boothHistory.reduce((acc, s) => acc + (s.printCount || 0), 0)}x
+                  </span>
+                </div>
+                <div className="p-3.5 bg-blue-50 rounded-lg border border-blue-100">
+                  <span className="text-[10px] font-mono uppercase tracking-wider text-blue-700 block">Hasil Sesuai Filter</span>
+                  <span className="text-xl font-bold font-mono text-blue-900">{filteredHistory.length}</span>
+                </div>
+              </div>
+
+              {/* Filters & Search Toolbar */}
+              <div className="mt-6 pt-6 border-t border-gray-100 flex flex-col md:flex-row items-center justify-between gap-4">
+                <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
+                  {/* Event Filter */}
+                  <div className="flex items-center gap-1.5 bg-gray-50 px-3 py-1.5 rounded-lg border border-gray-200 text-xs font-mono">
+                    <Filter size={13} className="text-gray-400" />
+                    <select
+                      value={historyFilterEvent}
+                      onChange={(e) => setHistoryFilterEvent(e.target.value)}
+                      className="bg-transparent border-none outline-hidden text-[#223751] cursor-pointer"
+                    >
+                      <option value="all">{t("Semua Acara")}</option>
+                      {events.map((ev) => (
+                        <option key={ev.id} value={ev.id}>{ev.title}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* Status Filter */}
+                  <div className="flex items-center gap-1.5 bg-gray-50 px-3 py-1.5 rounded-lg border border-gray-200 text-xs font-mono">
+                    <select
+                      value={historyFilterStatus}
+                      onChange={(e) => setHistoryFilterStatus(e.target.value as any)}
+                      className="bg-transparent border-none outline-hidden text-[#223751] cursor-pointer"
+                    >
+                      <option value="all">{t("Semua Status")}</option>
+                      <option value="unlocked">{t("Terklaim / Unlocked")}</option>
+                      <option value="locked">{t("Belum Diklaim / Locked")}</option>
+                    </select>
+                  </div>
+
+                  {/* Search input */}
+                  <div className="relative flex-1 min-w-[200px]">
+                    <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                    <input
+                      type="text"
+                      placeholder={t("Cari Session ID / Peserta...")}
+                      value={historySearch}
+                      onChange={(e) => setHistorySearch(e.target.value)}
+                      className="w-full pl-9 pr-3 py-1.5 bg-gray-50 border border-gray-200 rounded-lg text-xs font-mono outline-hidden focus:border-[#5076AE] focus:bg-white transition-all"
+                    />
+                  </div>
+                </div>
+
+                {/* View Mode Toggle */}
+                <div className="flex items-center gap-1 border border-gray-200 p-1 rounded-lg bg-gray-50 self-end md:self-auto shrink-0">
+                  <button
+                    onClick={() => setHistoryViewMode('grid')}
+                    className={`px-2.5 py-1 rounded text-xs font-mono flex items-center gap-1 transition-all ${
+                      historyViewMode === 'grid' ? 'bg-white shadow-xs text-[#223751] font-semibold' : 'text-gray-500 hover:text-gray-900'
+                    }`}
+                  >
+                    <Layers size={13} />
+                    <span>Grid</span>
+                  </button>
+                  <button
+                    onClick={() => setHistoryViewMode('table')}
+                    className={`px-2.5 py-1 rounded text-xs font-mono flex items-center gap-1 transition-all ${
+                      historyViewMode === 'table' ? 'bg-white shadow-xs text-[#223751] font-semibold' : 'text-gray-500 hover:text-gray-900'
+                    }`}
+                  >
+                    <BarChart3 size={13} />
+                    <span>Tabel</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Reprint Notification Banner */}
+            {reprintMessage && (
+              <div
+                className={`p-4 rounded-xl border flex items-center justify-between gap-3 text-xs font-mono ${
+                  reprintMessage.error ? 'bg-rose-50 border-rose-200 text-rose-800' : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                }`}
+              >
+                <span>{reprintMessage.text}</span>
+                <button onClick={() => setReprintMessage(null)} className="text-gray-400 hover:text-gray-600">
+                  <X size={14} />
+                </button>
+              </div>
+            )}
+
+            {/* Content: Loading / Empty / Data */}
+            {loadingHistory ? (
+              <div className="text-center py-20 bg-white rounded-xl border border-[#223751]/10">
+                <div className="w-10 h-10 border-4 border-[#5076AE] border-t-transparent rounded-full animate-spin mx-auto mb-3" />
+                <p className="text-xs font-mono uppercase tracking-wider text-gray-500">{t("Memuat riwayat photobooth…")}</p>
+              </div>
+            ) : filteredHistory.length === 0 ? (
+              <div className="bg-white rounded-xl border border-[#223751]/10 p-12 text-center max-w-xl mx-auto shadow-sm">
+                <Camera size={36} className="text-gray-400 mx-auto mb-3" />
+                <h3 className="text-lg font-serif font-light mb-2">{t("Belum Ada Sesi Ditemukan")}</h3>
+                <p className="text-xs text-gray-500 font-sans mb-6">
+                  {historySearch || historyFilterEvent !== 'all' || historyFilterStatus !== 'all'
+                    ? t("Tidak ada sesi yang sesuai dengan kriteria filter pencarian Anda.")
+                    : t("Mulai sesi foto pertama pada photobooth stand untuk merekam kenangan.")}
+                </p>
+                <Link
+                  href="/photobooth"
+                  className="px-5 py-2.5 bg-[#5076AE] text-white rounded text-xs font-mono uppercase tracking-wider hover:bg-[#3d5e8f] inline-flex items-center gap-1.5"
+                >
+                  <Camera size={14} />
+                  <span>{t("Buka Stand Photobooth")}</span>
+                </Link>
+              </div>
+            ) : historyViewMode === 'grid' ? (
+              /* GRID VIEW */
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                {filteredHistory.map((session) => (
+                  <div
+                    key={session.id}
+                    className="bg-white rounded-xl overflow-hidden border border-[#223751]/10 shadow-sm hover:shadow-md transition-all flex flex-col justify-between"
+                  >
+                    {/* Top Thumbnail Preview */}
+                    <div
+                      onClick={() => {
+                        setSelectedSessionPreview(session);
+                        setPreviewActiveTab('strip');
+                      }}
+                      className="relative bg-[#1A2634] aspect-[4/3] flex items-center justify-center p-3 cursor-pointer group overflow-hidden"
+                    >
+                      {session.thumbnailUrl ? (
+                        <img
+                          src={getAuthedMediaUrl(session.thumbnailUrl)}
+                          alt={`Strip ${session.sessionId}`}
+                          className="h-full object-contain group-hover:scale-105 transition-transform duration-300 drop-shadow-md"
+                          onError={(e: any) => { e.currentTarget.style.display = 'none'; }}
+                        />
+                      ) : (
+                        <Camera size={32} className="text-gray-500" />
+                      )}
+
+                      {/* Video Available Badge */}
+                      {session.videoUrl && (
+                        <div className="absolute top-2 left-2 px-2 py-1 bg-black/75 backdrop-blur-sm rounded text-[10px] font-mono text-white flex items-center gap-1">
+                          <Play size={10} className="text-[#FFCF36] fill-[#FFCF36]" />
+                          <span>30 FPS Video</span>
+                        </div>
+                      )}
+
+                      {/* Layout & Filter Tag */}
+                      <div className="absolute bottom-2 left-2 px-2 py-0.5 bg-black/75 backdrop-blur-sm rounded text-[10px] font-mono text-gray-200">
+                        {session.layout} · {session.filterType || 'normal'}
+                      </div>
+
+                      {/* Click overlay hint */}
+                      <div className="absolute inset-0 bg-[#223751]/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white text-xs font-mono gap-1">
+                        <Eye size={16} />
+                        <span>Pratinjau Hasil</span>
+                      </div>
+                    </div>
+
+                    {/* Card Body */}
+                    <div className="p-5 flex-1 flex flex-col justify-between">
+                      <div>
+                        {/* Session ID & Event */}
+                        <div className="flex items-center justify-between gap-2 mb-2">
+                          <button
+                            onClick={() => {
+                              navigator.clipboard.writeText(session.sessionId);
+                              setCopiedTokenSessionId(session.sessionId);
+                              setTimeout(() => setCopiedTokenSessionId(null), 2000);
+                            }}
+                            className="font-mono text-xs font-bold text-[#223751] hover:text-[#5076AE] flex items-center gap-1 truncate"
+                            title="Salin ID Sesi"
+                          >
+                            <span>{session.sessionId}</span>
+                            {copiedTokenSessionId === session.sessionId ? (
+                              <Check size={12} className="text-emerald-600 shrink-0" />
+                            ) : (
+                              <Copy size={12} className="text-gray-400 shrink-0" />
+                            )}
+                          </button>
+
+                          <span className="px-2 py-0.5 bg-gray-100 text-gray-600 rounded text-[10px] font-mono truncate max-w-[140px]">
+                            {session.event?.title || 'Acara'}
+                          </span>
+                        </div>
+
+                        {/* Lead / Participant Info */}
+                        <div className="my-3 p-3 bg-gray-50 rounded-lg border border-gray-100 text-xs font-mono space-y-1">
+                          {session.isUnlocked && session.lead ? (
+                            <>
+                              <div className="flex items-center gap-1.5 text-emerald-800 font-semibold text-[11px] mb-1">
+                                <CheckCircle size={12} className="text-emerald-600" />
+                                <span>Terklaim ({session.lead.name})</span>
+                              </div>
+                              <div className="text-gray-600 truncate">
+                                💬{' '}
+                                <a
+                                  href={`https://wa.me/${session.lead.phone.replace(/[^0-9]/g, '')}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-[#5076AE] hover:underline"
+                                >
+                                  {session.lead.phone}
+                                </a>
+                              </div>
+                              {session.lead.email && (
+                                <div className="text-gray-500 truncate text-[10px]">
+                                  ✉️ {session.lead.email}
+                                </div>
+                              )}
+                            </>
+                          ) : (
+                            <div className="flex items-center gap-1.5 text-gray-500 py-1">
+                              <Clock size={12} className="text-amber-500" />
+                              <span>Belum dibuka / Belum diisi peserta</span>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Print Tracker & Fast Action */}
+                      <div className="pt-3 border-t border-gray-100 flex items-center justify-between gap-2 text-xs font-mono">
+                        <span className="px-2 py-1 bg-amber-50 border border-amber-200 text-amber-800 rounded text-[11px] font-semibold flex items-center gap-1">
+                          <Printer size={12} />
+                          <span>{session.printCount || 0}x Cetak</span>
+                        </span>
+
+                        <button
+                          onClick={() => handleRecordReprint(session.sessionId)}
+                          disabled={reprintingSessionId === session.sessionId}
+                          className="px-2.5 py-1 bg-white border border-[#223751]/20 hover:bg-gray-100 rounded text-[11px] font-mono text-gray-700 flex items-center gap-1 transition-colors disabled:opacity-50"
+                          title="Tambah catatan cetak ulang fisik untuk sesi ini"
+                        >
+                          <Plus size={11} />
+                          <span>Cetak Ulang (+1)</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Card Footer Actions */}
+                    <div className="p-3 bg-gray-50/70 border-t border-[#223751]/10 flex items-center justify-between gap-2 text-xs font-mono">
+                      <button
+                        onClick={() => {
+                          setSelectedSessionPreview(session);
+                          setPreviewActiveTab('strip');
+                        }}
+                        className="px-2.5 py-1.5 bg-[#223751] hover:bg-[#5076AE] text-white rounded flex items-center gap-1 transition-colors"
+                      >
+                        <Eye size={12} />
+                        <span>Detail & Video</span>
+                      </button>
+
+                      <a
+                        href={session.claimUrl || `/c/${session.sessionId}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-2.5 py-1.5 border border-[#223751]/20 bg-white hover:bg-gray-100 rounded flex items-center gap-1 transition-colors text-gray-700"
+                        title="Buka Halaman Vault QR Peserta"
+                      >
+                        <QrCode size={12} />
+                        <span>Buka QR</span>
+                        <ExternalLink size={10} />
+                      </a>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              /* TABLE VIEW */
+              <div className="bg-white rounded-xl border border-[#223751]/10 overflow-hidden shadow-sm">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs font-mono">
+                    <thead className="bg-[#223751] text-white uppercase text-[10px] tracking-wider">
+                      <tr>
+                        <th className="py-3 px-4">Strip</th>
+                        <th className="py-3 px-4">Session ID / Acara</th>
+                        <th className="py-3 px-4">Waktu</th>
+                        <th className="py-3 px-4">Layout & Filter</th>
+                        <th className="py-3 px-4">Status & Peserta</th>
+                        <th className="py-3 px-4">Cetak</th>
+                        <th className="py-3 px-4 text-right">Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-100">
+                      {filteredHistory.map((session) => (
+                        <tr key={session.id} className="hover:bg-gray-50/80 transition-colors">
+                          <td className="py-3 px-4">
+                            <div
+                              onClick={() => {
+                                setSelectedSessionPreview(session);
+                                setPreviewActiveTab('strip');
+                              }}
+                              className="w-10 h-16 bg-gray-900 rounded overflow-hidden cursor-pointer shrink-0 border border-gray-200"
+                            >
+                              {session.thumbnailUrl ? (
+                                <img
+                                  src={getAuthedMediaUrl(session.thumbnailUrl)}
+                                  alt="thumbnail"
+                                  className="w-full h-full object-cover object-top"
+                                  onError={(e: any) => { e.currentTarget.style.display = 'none'; }}
+                                />
+                              ) : (
+                                <div className="w-full h-full flex items-center justify-center text-gray-500">
+                                  <Camera size={14} />
+                                </div>
+                              )}
+                            </div>
+                          </td>
+                          <td className="py-3 px-4">
+                            <span className="font-bold text-[#223751] block">{session.sessionId}</span>
+                            <span className="text-gray-500 text-[10px]">{session.event?.title || 'Acara'}</span>
+                          </td>
+                          <td className="py-3 px-4 text-gray-500 text-[11px]">
+                            {new Date(session.createdAt).toLocaleString('id-ID', {
+                              dateStyle: 'short',
+                              timeStyle: 'short',
+                            })}
+                          </td>
+                          <td className="py-3 px-4">
+                            <span className="font-semibold block">{session.layout}</span>
+                            <span className="text-gray-500 text-[10px]">{session.filterType || 'normal'}</span>
+                          </td>
+                          <td className="py-3 px-4">
+                            {session.isUnlocked && session.lead ? (
+                              <div>
+                                <span className="font-semibold text-emerald-800 block">{session.lead.name}</span>
+                                <span className="text-gray-500 text-[10px]">{session.lead.phone}</span>
+                              </div>
+                            ) : (
+                              <span className="px-2 py-0.5 bg-gray-100 text-gray-500 rounded text-[10px]">
+                                Belum Terklaim
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-3 px-4">
+                            <span className="px-2 py-0.5 bg-amber-50 text-amber-800 border border-amber-200 rounded font-bold">
+                              {session.printCount || 0}x
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 text-right">
+                            <div className="flex items-center justify-end gap-1.5">
+                              <button
+                                onClick={() => handleRecordReprint(session.sessionId)}
+                                disabled={reprintingSessionId === session.sessionId}
+                                className="px-2 py-1 bg-white border border-[#223751]/20 hover:bg-gray-100 rounded text-[10px] text-gray-700"
+                                title="Cetak Ulang (+1)"
+                              >
+                                +1 Cetak
+                              </button>
+                              <button
+                                onClick={() => {
+                                  setSelectedSessionPreview(session);
+                                  setPreviewActiveTab('strip');
+                                }}
+                                className="px-2 py-1 bg-[#223751] text-white hover:bg-[#5076AE] rounded text-[10px]"
+                              >
+                                Detail
+                              </button>
+                              <a
+                                href={session.claimUrl || `/c/${session.sessionId}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="p-1 border border-gray-200 rounded text-gray-500 hover:text-gray-700"
+                                title="Buka QR"
+                              >
+                                <ExternalLink size={12} />
+                              </a>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             )}
           </div>
@@ -1465,6 +2215,7 @@ function OrganizerDashboardContent() {
                           <th className="py-2.5 px-4">{t("Gender")}</th>
                           <th className="py-2.5 px-4">{t("Format & Gaya")}</th>
                           <th className="py-2.5 px-4">{t("Waktu Isi")}</th>
+                          <th className="py-2.5 px-4">{t("Persetujuan")}</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-gray-100">
@@ -1503,6 +2254,9 @@ function OrganizerDashboardContent() {
                             </td>
                             <td className="py-3 px-4 text-[10px] font-mono text-gray-400">
                               {lead.submittedAt ? new Date(lead.submittedAt).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' }) : '—'}
+                            </td>
+                            <td className="py-3 px-4 font-mono text-[10px] text-emerald-700 font-semibold">
+                              v{lead.consentVersion || '2026.1'}
                             </td>
                           </tr>
                         ))}
@@ -2647,6 +3401,764 @@ function OrganizerDashboardContent() {
               >
                 {t("Close")}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* EDIT EVENT MODAL */}
+      {editingEvent && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-xl border border-[#223751]/15 max-w-lg w-full p-6 shadow-2xl relative my-8">
+            <button
+              onClick={() => setEditingEvent(null)}
+              className="absolute top-4 right-4 text-gray-400 hover:text-gray-600"
+            >
+              <X size={20} />
+            </button>
+
+            <div className="flex items-center gap-2 mb-4 pb-3 border-b border-gray-100">
+              <div className="w-8 h-8 rounded-lg bg-[#5076AE]/10 flex items-center justify-center text-[#5076AE]">
+                <Edit3 size={18} />
+              </div>
+              <div>
+                <h3 className="font-semibold text-base text-[#223751]">{t("Edit Detail Acara")}</h3>
+                <p className="text-xs text-gray-500 font-mono">/{editingEvent.slug}</p>
+              </div>
+            </div>
+
+            {editEventError && (
+              <div className="p-3 mb-4 bg-rose-50 border border-rose-200 text-rose-800 rounded-lg text-xs font-mono">
+                {editEventError}
+              </div>
+            )}
+
+            <form onSubmit={handleSaveEditEvent} className="space-y-4">
+              <div>
+                <label className="block text-xs font-mono uppercase tracking-wider text-gray-600 mb-1">
+                  {t("Nama / Judul Acara")}
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editEventForm.title}
+                  onChange={(e) => setEditEventForm({ ...editEventForm, title: e.target.value })}
+                  className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:border-[#5076AE] outline-hidden font-sans"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-mono uppercase tracking-wider text-gray-600 mb-1">
+                    {t("Tanggal Acara")}
+                  </label>
+                  <input
+                    type="date"
+                    value={editEventForm.date}
+                    onChange={(e) => setEditEventForm({ ...editEventForm, date: e.target.value })}
+                    className="w-full px-3 py-2 border border-gray-200 rounded-lg text-xs font-mono focus:border-[#5076AE] outline-hidden"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-mono uppercase tracking-wider text-gray-600 mb-1">
+                    {t("Lokasi")}
+                  </label>
+                  <input
+                    type="text"
+                    value={editEventForm.location}
+                    onChange={(e) => setEditEventForm({ ...editEventForm, location: e.target.value })}
+                    placeholder="mis. Grand Ballroom Jakarta"
+                    className="w-full px-3 py-2 border border-gray-200 rounded-lg text-xs focus:border-[#5076AE] outline-hidden"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-mono uppercase tracking-wider text-gray-600 mb-1">
+                  {t("URL Foto Cover")}
+                </label>
+                <input
+                  type="text"
+                  value={editEventForm.coverUrl}
+                  onChange={(e) => setEditEventForm({ ...editEventForm, coverUrl: e.target.value })}
+                  placeholder="https://... atau pilih dari tab 'Foto' acara"
+                  className="w-full px-3 py-2 border border-gray-200 rounded-lg text-xs font-mono focus:border-[#5076AE] outline-hidden"
+                />
+                <span className="text-[10px] text-gray-400 block mt-1 font-mono">
+                  Tip: Anda juga dapat memilih langsung dari foto dokumentasi acara di tombol 'Foto'.
+                </span>
+              </div>
+
+              <div>
+                <label className="block text-xs font-mono uppercase tracking-wider text-gray-600 mb-1">
+                  {t("Deskripsi Acara")}
+                </label>
+                <textarea
+                  rows={3}
+                  value={editEventForm.description}
+                  onChange={(e) => setEditEventForm({ ...editEventForm, description: e.target.value })}
+                  className="w-full px-3 py-2 border border-gray-200 rounded-lg text-xs focus:border-[#5076AE] outline-hidden font-sans"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-mono uppercase tracking-wider text-gray-600 mb-1">
+                  {t("Akses Galeri")}
+                </label>
+                <select
+                  value={editEventForm.accessMode}
+                  onChange={(e) => setEditEventForm({ ...editEventForm, accessMode: e.target.value as any })}
+                  className="w-full px-3 py-2 border border-gray-200 rounded-lg text-xs font-mono focus:border-[#5076AE] outline-hidden cursor-pointer"
+                >
+                  <option value="PUBLIC">{t("Publik (Bisa diakses siapapun)")}</option>
+                  <option value="UNLISTED">{t("Unlisted (Hanya yang memiliki tautan/kunci)")}</option>
+                  <option value="INVITED_ONLY">{t("Undangan Saja (Hanya email terdaftar)")}</option>
+                </select>
+              </div>
+
+              <div className="pt-4 border-t border-gray-100 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingEvent(null)}
+                  className="px-4 py-2 border border-gray-200 text-gray-600 hover:bg-gray-50 rounded-lg text-xs font-mono transition-colors"
+                >
+                  {t("Batal")}
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingEditEvent}
+                  className="px-5 py-2 bg-[#223751] hover:bg-[#5076AE] text-white rounded-lg text-xs font-mono uppercase tracking-wider flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                >
+                  {savingEditEvent ? (
+                    <>
+                      <RefreshCw size={13} className="animate-spin" />
+                      <span>{t("Menyimpan…")}</span>
+                    </>
+                  ) : (
+                    <span>{t("Simpan Perubahan")}</span>
+                  )}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MANAGE EVENT MEDIA MODAL */}
+      {managingMediaEvent && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-4xl w-full p-6 shadow-2xl relative my-8 max-h-[90vh] flex flex-col text-[#223751]">
+            <button
+              onClick={() => setManagingMediaEvent(null)}
+              className="absolute top-4 right-4 text-gray-400 hover:text-gray-600"
+            >
+              <X size={20} />
+            </button>
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-gray-100">
+              <div className="flex items-center gap-2">
+                <div className="w-9 h-9 rounded-xl bg-[#FFCF36]/20 flex items-center justify-center text-[#223751]">
+                  <ImageIcon size={20} />
+                </div>
+                <div>
+                  <h3 className="font-semibold text-base">{t("Kelola Foto & Cover Acara")}</h3>
+                  <p className="text-xs text-gray-500 font-mono">{managingMediaEvent.title} (/{managingMediaEvent.slug})</p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => {
+                    const slug = managingMediaEvent.slug;
+                    setManagingMediaEvent(null);
+                    setSelectedUploadEventSlug(slug);
+                    setActiveTab('upload');
+                  }}
+                  className="px-3 py-1.5 bg-[#5076AE] hover:bg-[#3d5e8f] text-white rounded-lg text-xs font-mono flex items-center gap-1.5 transition-colors"
+                >
+                  <UploadCloud size={14} />
+                  <span>{t("Upload Foto Baru")}</span>
+                </button>
+
+                <button
+                  onClick={() => openManageMediaModal(managingMediaEvent)}
+                  disabled={loadingEventMedia}
+                  className="p-1.5 border border-gray-200 hover:bg-gray-100 rounded-lg text-gray-600 transition-colors"
+                  title="Muat Ulang"
+                >
+                  <RefreshCw size={14} className={loadingEventMedia ? 'animate-spin' : ''} />
+                </button>
+              </div>
+            </div>
+
+            {eventMediaMessage && (
+              <div
+                className={`p-3 my-3 rounded-lg border text-xs font-mono flex items-center justify-between ${
+                  eventMediaMessage.error ? 'bg-rose-50 border-rose-200 text-rose-800' : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                }`}
+              >
+                <span>{eventMediaMessage.text}</span>
+                <button onClick={() => setEventMediaMessage(null)} className="text-gray-400 hover:text-gray-600">
+                  <X size={12} />
+                </button>
+              </div>
+            )}
+
+            {/* Media Grid / Empty / Loading */}
+            <div className="flex-1 overflow-y-auto py-4">
+              {loadingEventMedia ? (
+                <div className="text-center py-20">
+                  <div className="w-10 h-10 border-4 border-[#5076AE] border-t-transparent rounded-full animate-spin mx-auto mb-3" />
+                  <p className="text-xs font-mono uppercase tracking-wider text-gray-500">{t("Memuat foto acara…")}</p>
+                </div>
+              ) : eventMediaList.length === 0 ? (
+                <div className="text-center py-16 text-gray-400 text-xs font-mono">
+                  <ImageIcon size={32} className="mx-auto mb-2 text-gray-300" />
+                  <p>{t("Belum ada foto yang diunggah untuk acara ini.")}</p>
+                  <button
+                    onClick={() => {
+                      const slug = managingMediaEvent.slug;
+                      setManagingMediaEvent(null);
+                      setSelectedUploadEventSlug(slug);
+                      setActiveTab('upload');
+                    }}
+                    className="mt-3 px-4 py-2 bg-[#5076AE] text-white rounded text-xs uppercase tracking-wider hover:bg-[#3d5e8f]"
+                  >
+                    {t("Unggah Foto Pertama")}
+                  </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
+                  {eventMediaList.map((media) => {
+                    const isCover =
+                      managingMediaEvent.coverUrl &&
+                      (managingMediaEvent.coverUrl === media.previewUrl ||
+                        managingMediaEvent.coverUrl === (media as any).url ||
+                        managingMediaEvent.coverUrl.includes(media.previewUrl));
+
+                    return (
+                      <div
+                        key={media.id}
+                        className={`group relative rounded-xl overflow-hidden border transition-all flex flex-col justify-between ${
+                          isCover ? 'border-[#FFCF36] ring-2 ring-[#FFCF36]/40 bg-amber-50/20' : 'border-gray-200 bg-gray-50 hover:border-gray-300'
+                        }`}
+                      >
+                        <div className="aspect-square bg-gray-900 relative overflow-hidden">
+                          <img
+                            src={media.thumbnailUrl?.startsWith('http') ? media.thumbnailUrl : `${API_BASE}${media.thumbnailUrl || media.previewUrl}`}
+                            alt="Media item"
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                          />
+
+                          {isCover && (
+                            <div className="absolute top-2 left-2 px-2 py-0.5 bg-[#FFCF36] text-[#223751] font-bold text-[10px] font-mono rounded shadow-xs flex items-center gap-1">
+                              <Sparkles size={11} />
+                              <span>COVER</span>
+                            </div>
+                          )}
+
+                          <div className="absolute bottom-2 right-2 px-1.5 py-0.5 bg-black/70 backdrop-blur-sm text-white rounded text-[9px] font-mono">
+                            AI: {media.aiStatus || 'DONE'}
+                          </div>
+                        </div>
+
+                        {/* Card Controls */}
+                        <div className="p-2.5 flex items-center justify-between gap-1 bg-white border-t border-gray-100 text-[11px] font-mono">
+                          {!isCover ? (
+                            <button
+                              onClick={() => handleSetCoverPhoto(media.previewUrl || (media as any).url, media.id)}
+                              disabled={settingCoverMediaId === media.id}
+                              className="px-2 py-1 bg-gray-100 hover:bg-[#FFCF36] hover:text-[#223751] rounded text-[10px] text-gray-700 transition-colors flex-1 text-center truncate"
+                              title="Jadikan sebagai cover utama acara ini"
+                            >
+                              {settingCoverMediaId === media.id ? 'Mengatur…' : 'Set Cover'}
+                            </button>
+                          ) : (
+                            <span className="text-[10px] text-amber-700 font-semibold px-2 py-1 bg-amber-50 rounded flex-1 text-center truncate">
+                              Cover Aktif
+                            </span>
+                          )}
+
+                          <button
+                            onClick={() => handleDeleteMedia(media.id)}
+                            disabled={deletingMediaId === media.id}
+                            className="p-1 hover:bg-rose-50 text-gray-400 hover:text-rose-600 rounded transition-colors"
+                            title="Hapus foto permanen"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="pt-4 border-t border-gray-100 flex items-center justify-between">
+              <span className="text-xs text-gray-400 font-mono">
+                Total {eventMediaList.length} media tersimpan
+              </span>
+              <button
+                type="button"
+                onClick={() => setManagingMediaEvent(null)}
+                className="px-4 py-2 bg-gray-100 hover:bg-gray-200 rounded-lg text-xs font-mono text-gray-700"
+              >
+                {t("Tutup")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SESSION PREVIEW & 30 FPS VIDEO MODAL */}
+      {selectedSessionPreview && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-4xl w-full p-6 shadow-2xl relative my-8 max-h-[92vh] flex flex-col text-[#223751]">
+            <button
+              onClick={() => setSelectedSessionPreview(null)}
+              className="absolute top-4 right-4 text-gray-400 hover:text-gray-600 z-10"
+            >
+              <X size={20} />
+            </button>
+
+            {/* Modal Header */}
+            <div className="flex items-center gap-3 pb-4 border-b border-gray-100">
+              <div className="w-9 h-9 rounded-xl bg-[#223751] text-white flex items-center justify-center">
+                <Camera size={18} />
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <h3 className="font-semibold text-base font-serif text-[#223751]">
+                    Detail Sesi: {selectedSessionPreview.sessionId}
+                  </h3>
+                  <span className="px-2 py-0.5 bg-gray-100 text-gray-700 rounded text-[10px] font-mono">
+                    {selectedSessionPreview.event?.title || 'Photobooth'}
+                  </span>
+                </div>
+                <p className="text-xs text-gray-500 font-mono">
+                  {new Date(selectedSessionPreview.createdAt).toLocaleString('id-ID', {
+                    dateStyle: 'full',
+                    timeStyle: 'medium',
+                  })}
+                </p>
+              </div>
+            </div>
+
+            {/* Modal Body */}
+            <div className="flex-1 overflow-y-auto py-5 grid grid-cols-1 md:grid-cols-2 gap-6">
+              {/* Left Column: Visual Asset Switcher */}
+              <div className="flex flex-col space-y-3">
+                <div className="flex items-center gap-1.5 border-b border-gray-100 pb-2 text-xs font-mono">
+                  <button
+                    onClick={() => setPreviewActiveTab('strip')}
+                    className={`px-3 py-1.5 rounded transition-all flex items-center gap-1 ${
+                      previewActiveTab === 'strip' ? 'bg-[#223751] text-white' : 'text-gray-500 hover:bg-gray-100'
+                    }`}
+                  >
+                    <ImageIcon size={13} />
+                    <span>Strip HD</span>
+                  </button>
+
+                  {selectedSessionPreview.videoUrl && (
+                    <button
+                      onClick={() => setPreviewActiveTab('video')}
+                      className={`px-3 py-1.5 rounded transition-all flex items-center gap-1 ${
+                        previewActiveTab === 'video' ? 'bg-[#223751] text-white' : 'text-gray-500 hover:bg-gray-100'
+                      }`}
+                    >
+                      <Film size={13} />
+                      <span>Video 30 FPS</span>
+                    </button>
+                  )}
+
+                  {selectedSessionPreview.gifUrl && (
+                    <button
+                      onClick={() => setPreviewActiveTab('gif')}
+                      className={`px-3 py-1.5 rounded transition-all flex items-center gap-1 ${
+                        previewActiveTab === 'gif' ? 'bg-[#223751] text-white' : 'text-gray-500 hover:bg-gray-100'
+                      }`}
+                    >
+                      <Sparkles size={13} />
+                      <span>GIF Loop</span>
+                    </button>
+                  )}
+
+                  <button
+                    onClick={() => setPreviewActiveTab('folder')}
+                    className={`px-3 py-1.5 rounded transition-all flex items-center gap-1 ${
+                      previewActiveTab === 'folder' ? 'bg-[#223751] text-white font-bold' : 'text-gray-500 hover:bg-gray-100'
+                    }`}
+                  >
+                    <FolderArchive size={13} />
+                    <span>Isi Folder Lengkap</span>
+                  </button>
+                </div>
+
+                <div className="bg-[#101720] rounded-xl p-3 flex items-center justify-center min-h-[380px] max-h-[460px] overflow-hidden">
+                  {previewActiveTab === 'strip' && (
+                    <img
+                      src={getAuthedMediaUrl(selectedSessionPreview.stripUrl || selectedSessionPreview.thumbnailUrl)}
+                      alt="Strip Full"
+                      className="max-h-[430px] w-auto object-contain drop-shadow-xl"
+                    />
+                  )}
+
+                  {previewActiveTab === 'video' && selectedSessionPreview.videoUrl && (
+                    <video
+                      src={getAuthedMediaUrl(selectedSessionPreview.videoUrl)}
+                      controls
+                      autoPlay
+                      loop
+                      playsInline
+                      className="max-h-[430px] w-auto object-contain rounded drop-shadow-xl"
+                    />
+                  )}
+
+                  {previewActiveTab === 'gif' && selectedSessionPreview.gifUrl && (
+                    <img
+                      src={getAuthedMediaUrl(selectedSessionPreview.gifUrl)}
+                      alt="GIF Animation"
+                      className="max-h-[430px] w-auto object-contain rounded drop-shadow-xl"
+                    />
+                  )}
+
+                  {previewActiveTab === 'folder' && (
+                    <div className="w-full h-full text-xs font-mono text-gray-200 space-y-3.5 overflow-y-auto max-h-[440px] pr-1">
+                      {/* ZIP Download Banner */}
+                      <div className="p-3 bg-[#1A2634] rounded-lg border border-[#2B3E54] flex items-center justify-between">
+                        <div>
+                          <span className="font-bold text-white block">Folder Lengkap Sesi</span>
+                          <span className="text-[10px] text-gray-400">
+                            Semua master strip, video loop, GIF, dan foto/video mentah tiap pose
+                          </span>
+                        </div>
+                        <a
+                          href={getAuthedMediaUrl(`/api/booth/session/${selectedSessionPreview.sessionId}/download-all`)}
+                          className="px-3 py-1.5 bg-[#FFCF36] hover:bg-[#f5c225] text-[#223751] font-bold rounded text-xs flex items-center gap-1.5 transition-colors shrink-0"
+                        >
+                          <Download size={13} />
+                          <span>Unduh ZIP</span>
+                        </a>
+                      </div>
+
+                      {/* 1. Master Output Files (Framed) */}
+                      <div className="space-y-1.5">
+                        <span className="text-[10px] font-bold text-[#FFCF36] uppercase tracking-wider block">
+                          Master Berkas Akhir (Framed)
+                        </span>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {/* Strip Filtered */}
+                          <div className="p-2 bg-[#141E2A] rounded border border-gray-800 flex items-center justify-between">
+                            <div className="min-w-0">
+                              <span className="font-bold text-white text-[11px] truncate block">strip.png</span>
+                              <span className="text-[9px] text-emerald-400 font-semibold">Hasil Filtered (300 DPI)</span>
+                            </div>
+                            <a
+                              href={getAuthedMediaUrl(`/api/booth/session/${selectedSessionPreview.sessionId}/file/final/strip.png`)}
+                              target="_blank"
+                              download
+                              className="p-1.5 bg-[#223751] hover:bg-[#304b70] text-[#FFCF36] rounded"
+                              title="Download strip.png"
+                            >
+                              <Download size={12} />
+                            </a>
+                          </div>
+
+                          {/* Strip Clean Original */}
+                          {selectedSessionPreview.files?.originalStrip && (
+                            <div className="p-2 bg-[#141E2A] rounded border border-gray-800 flex items-center justify-between">
+                              <div className="min-w-0">
+                                <span className="font-bold text-white text-[11px] truncate block">{selectedSessionPreview.files.originalStrip}</span>
+                                <span className="text-[9px] text-cyan-400 font-semibold">Strip Asli / Polos</span>
+                              </div>
+                              <a
+                                href={getAuthedMediaUrl(`/api/booth/session/${selectedSessionPreview.sessionId}/file/final/${selectedSessionPreview.files.originalStrip}`)}
+                                target="_blank"
+                                download
+                                className="p-1.5 bg-[#223751] hover:bg-[#304b70] text-cyan-300 rounded"
+                                title="Download strip_original.png"
+                              >
+                                <Download size={12} />
+                              </a>
+                            </div>
+                          )}
+
+                          {/* Video Strip Filtered */}
+                          {selectedSessionPreview.files?.finalWebm && (
+                            <div className="p-2 bg-[#141E2A] rounded border border-gray-800 flex items-center justify-between">
+                              <div className="min-w-0">
+                                <span className="font-bold text-white text-[11px] truncate block">{selectedSessionPreview.files.finalWebm}</span>
+                                <span className="text-[9px] text-emerald-400 font-semibold">Video 30 FPS Filtered</span>
+                              </div>
+                              <a
+                                href={getAuthedMediaUrl(`/api/booth/session/${selectedSessionPreview.sessionId}/file/final/${selectedSessionPreview.files.finalWebm}`)}
+                                target="_blank"
+                                download
+                                className="p-1.5 bg-[#223751] hover:bg-[#304b70] text-[#FFCF36] rounded"
+                                title="Download Video Filtered"
+                              >
+                                <Download size={12} />
+                              </a>
+                            </div>
+                          )}
+
+                          {/* Video Strip Clean */}
+                          {selectedSessionPreview.files?.originalWebm && (
+                            <div className="p-2 bg-[#141E2A] rounded border border-gray-800 flex items-center justify-between">
+                              <div className="min-w-0">
+                                <span className="font-bold text-white text-[11px] truncate block">{selectedSessionPreview.files.originalWebm}</span>
+                                <span className="text-[9px] text-cyan-400 font-semibold">Video 30 FPS Clean</span>
+                              </div>
+                              <a
+                                href={getAuthedMediaUrl(`/api/booth/session/${selectedSessionPreview.sessionId}/file/final/${selectedSessionPreview.files.originalWebm}`)}
+                                target="_blank"
+                                download
+                                className="p-1.5 bg-[#223751] hover:bg-[#304b70] text-cyan-300 rounded"
+                                title="Download Video Clean"
+                              >
+                                <Download size={12} />
+                              </a>
+                            </div>
+                          )}
+
+                          {/* GIF Strip */}
+                          {selectedSessionPreview.files?.finalGif && (
+                            <div className="p-2 bg-[#141E2A] rounded border border-gray-800 flex items-center justify-between">
+                              <div className="min-w-0">
+                                <span className="font-bold text-white text-[11px] truncate block">{selectedSessionPreview.files.finalGif}</span>
+                                <span className="text-[9px] text-amber-400 font-semibold">Animasi GIF Loop</span>
+                              </div>
+                              <a
+                                href={getAuthedMediaUrl(`/api/booth/session/${selectedSessionPreview.sessionId}/file/final/${selectedSessionPreview.files.finalGif}`)}
+                                target="_blank"
+                                download
+                                className="p-1.5 bg-[#223751] hover:bg-[#304b70] text-[#FFCF36] rounded"
+                                title="Download GIF"
+                              >
+                                <Download size={12} />
+                              </a>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* 2. Raw Takes (Stills) */}
+                      {selectedSessionPreview.files?.rawStills && selectedSessionPreview.files.rawStills.length > 0 && (
+                        <div className="space-y-1.5">
+                          <span className="text-[10px] font-bold text-[#FFCF36] uppercase tracking-wider block">
+                            Foto Satuan Mentah (Raw Takes)
+                          </span>
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                            {selectedSessionPreview.files.rawStills.map((still: string, idx: number) => {
+                              const stillUrl = getAuthedMediaUrl(`/api/booth/session/${selectedSessionPreview.sessionId}/file/raw/${still}`);
+                              return (
+                                <div key={idx} className="bg-[#141E2A] rounded border border-gray-800 p-1 flex flex-col items-center">
+                                  <img src={stillUrl} alt={still} className="w-full aspect-[4/3] object-cover rounded mb-1 bg-black" />
+                                  <div className="w-full flex items-center justify-between text-[9px]">
+                                    <span className="truncate text-gray-300 max-w-[50px]">{still}</span>
+                                    <a href={stillUrl} download target="_blank" className="text-[#FFCF36] hover:underline p-0.5">
+                                      <Download size={10} />
+                                    </a>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* 3. Raw Videos (Clips) */}
+                      {selectedSessionPreview.files?.rawVideos && selectedSessionPreview.files.rawVideos.length > 0 && (
+                        <div className="space-y-1.5">
+                          <span className="text-[10px] font-bold text-[#FFCF36] uppercase tracking-wider block">
+                            Klip Video Satuan Mentah (Live Takes)
+                          </span>
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                            {selectedSessionPreview.files.rawVideos.map((vid: string, idx: number) => {
+                              const vidUrl = getAuthedMediaUrl(`/api/booth/session/${selectedSessionPreview.sessionId}/file/raw/${vid}`);
+                              return (
+                                <div key={idx} className="bg-[#141E2A] rounded border border-gray-800 p-1 flex flex-col items-center">
+                                  <video src={vidUrl} controls playsInline className="w-full aspect-[4/3] object-cover rounded mb-1 bg-black" />
+                                  <div className="w-full flex items-center justify-between text-[9px]">
+                                    <span className="truncate text-gray-300 max-w-[50px]">{vid}</span>
+                                    <a href={vidUrl} download target="_blank" className="text-[#FFCF36] hover:underline p-0.5">
+                                      <Download size={10} />
+                                    </a>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Download Asset Button */}
+                <div className="flex items-center justify-between text-xs font-mono pt-1">
+                  <span className="text-gray-400">
+                    {previewActiveTab === 'video' ? 'Strip Video MP4 30 FPS' : previewActiveTab === 'folder' ? 'Isi Folder Lengkap Sesi' : 'Hasil Cetak Strip 300 DPI'}
+                  </span>
+                  <a
+                    href={
+                      previewActiveTab === 'folder'
+                        ? getAuthedMediaUrl(`/api/booth/session/${selectedSessionPreview.sessionId}/download-all`)
+                        : getAuthedMediaUrl(
+                            previewActiveTab === 'video'
+                              ? selectedSessionPreview.videoUrl
+                              : previewActiveTab === 'gif'
+                              ? selectedSessionPreview.gifUrl
+                              : selectedSessionPreview.stripUrl || selectedSessionPreview.thumbnailUrl
+                          )
+                    }
+                    target="_blank"
+                    download
+                    className="text-[#5076AE] hover:underline flex items-center gap-1 font-semibold"
+                  >
+                    <Download size={13} />
+                    <span>{previewActiveTab === 'folder' ? 'Unduh 1 Folder (ZIP)' : 'Download File'}</span>
+                  </a>
+                </div>
+              </div>
+
+              {/* Right Column: Leads, Specs, and Print Controller */}
+              <div className="space-y-4 flex flex-col justify-between">
+                <div className="space-y-4">
+                  {/* Style Specs */}
+                  <div className="p-4 bg-gray-50 rounded-xl border border-gray-100 text-xs font-mono space-y-2">
+                    <span className="text-[10px] uppercase tracking-wider text-gray-400 block font-bold">
+                      Spesifikasi Sesi
+                    </span>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <span className="text-gray-400 block text-[10px]">Tata Letak (Layout)</span>
+                        <span className="font-semibold text-gray-800">{selectedSessionPreview.layout}</span>
+                      </div>
+                      <div>
+                        <span className="text-gray-400 block text-[10px]">Filter Efek Tone</span>
+                        <span className="font-semibold text-gray-800">{selectedSessionPreview.filterType || 'Normal'}</span>
+                      </div>
+                      <div>
+                        <span className="text-gray-400 block text-[10px]">Mode Photobooth</span>
+                        <span className="font-semibold text-gray-800">{selectedSessionPreview.mode}</span>
+                      </div>
+                      <div>
+                        <span className="text-gray-400 block text-[10px]">Status Claim QR</span>
+                        <span
+                          className={`font-semibold ${
+                            selectedSessionPreview.isUnlocked ? 'text-emerald-700' : 'text-amber-700'
+                          }`}
+                        >
+                          {selectedSessionPreview.isUnlocked ? 'Terklaim / Terbuka' : 'Belum Diklaim'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Lead / Attendee Information */}
+                  <div className="p-4 bg-white rounded-xl border border-gray-200 text-xs font-mono space-y-2 shadow-xs">
+                    <span className="text-[10px] uppercase tracking-wider text-gray-400 block font-bold">
+                      Data Peserta / Lead
+                    </span>
+                    {selectedSessionPreview.isUnlocked && selectedSessionPreview.lead ? (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <span className="text-gray-500">Nama Lengkap:</span>
+                          <span className="font-bold text-[#223751]">{selectedSessionPreview.lead.name}</span>
+                        </div>
+                        <div className="flex items-center justify-between">
+                          <span className="text-gray-500">No. WhatsApp:</span>
+                          <a
+                            href={`https://wa.me/${selectedSessionPreview.lead.phone.replace(/[^0-9]/g, '')}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="font-bold text-[#5076AE] hover:underline flex items-center gap-1"
+                          >
+                            <span>{selectedSessionPreview.lead.phone}</span>
+                            <ExternalLink size={10} />
+                          </a>
+                        </div>
+                        {selectedSessionPreview.lead.email && (
+                          <div className="flex items-center justify-between">
+                            <span className="text-gray-500">Email:</span>
+                            <span className="text-gray-700">{selectedSessionPreview.lead.email}</span>
+                          </div>
+                        )}
+                        {selectedSessionPreview.lead.gender && (
+                          <div className="flex items-center justify-between">
+                            <span className="text-gray-500">Gender:</span>
+                            <span className="text-gray-700">{selectedSessionPreview.lead.gender}</span>
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="py-3 text-center text-gray-400 text-xs">
+                        Peserta belum membuka / mengisi data formulir claim QR sesi ini.
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Print Tracking & Action */}
+                  <div className="p-4 bg-amber-50/60 rounded-xl border border-amber-200 text-xs font-mono space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <span className="text-[10px] uppercase tracking-wider text-amber-800 font-bold block">
+                          Catatan Cetak Fisik
+                        </span>
+                        <span className="text-sm font-bold text-amber-950">
+                          {selectedSessionPreview.printCount || 0} Kali Tercatat
+                        </span>
+                      </div>
+                      <button
+                        onClick={() => handleRecordReprint(selectedSessionPreview.sessionId)}
+                        disabled={reprintingSessionId === selectedSessionPreview.sessionId}
+                        className="px-3 py-1.5 bg-[#223751] hover:bg-[#304b70] text-white rounded-lg text-xs font-mono flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                      >
+                        <Printer size={13} />
+                        <span>Cetak Ulang (+1)</span>
+                      </button>
+                    </div>
+                    <p className="text-[10px] text-amber-700 leading-relaxed">
+                      Klik 'Cetak Ulang' untuk menambahkan counter cetak fisik photobooth untuk sesi ini.
+                    </p>
+                  </div>
+                </div>
+
+                {/* Footer Vault Link */}
+                <div className="pt-4 border-t border-gray-100 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <a
+                      href={selectedSessionPreview.claimUrl || `/c/${selectedSessionPreview.sessionId}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-4 py-2 bg-[#FFCF36] hover:bg-[#f5c225] text-[#223751] font-bold rounded-lg text-xs font-mono flex items-center gap-1.5 transition-colors shadow-xs"
+                    >
+                      <QrCode size={14} />
+                      <span>Buka Vault QR Peserta</span>
+                      <ArrowUpRight size={13} />
+                    </a>
+
+                    <a
+                      href={`${API_BASE}/api/booth/session/${selectedSessionPreview.sessionId}/download-all`}
+                      className="px-3.5 py-2 bg-[#223751] hover:bg-[#304b70] text-[#FFCF36] font-bold rounded-lg text-xs font-mono flex items-center gap-1.5 transition-colors shadow-xs"
+                      title="Unduh semua file dalam 1 arsip ZIP"
+                    >
+                      <FolderArchive size={14} />
+                      <span>Unduh 1 Folder (ZIP)</span>
+                    </a>
+                  </div>
+
+                  <button
+                    onClick={() => setSelectedSessionPreview(null)}
+                    className="px-4 py-2 bg-gray-100 hover:bg-gray-200 rounded-lg text-xs font-mono text-gray-700"
+                  >
+                    Tutup
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         </div>

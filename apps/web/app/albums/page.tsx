@@ -1,15 +1,40 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Plus, Users, Image as ImageIcon, Calendar, ArrowRight, ShieldCheck, Lock } from 'lucide-react';
+import {
+  Plus,
+  Users,
+  Image as ImageIcon,
+  Calendar,
+  ArrowRight,
+  ShieldCheck,
+  Lock,
+  ChevronRight,
+  ArrowLeft,
+  Sparkles,
+} from 'lucide-react';
+import Navbar from '../../components/Navbar';
+import UserAuthModal from '../../components/UserAuthModal';
+import CamBoothModal from '../../components/CamBoothModal';
 import { useLanguage } from '../../components/LanguageProvider';
-import { getUserSharedAlbums, createSharedAlbum, SharedAlbumItem, getAuthToken } from '../../lib/api';
+import {
+  getUserSharedAlbums,
+  createSharedAlbum,
+  SharedAlbumItem,
+  getAuthToken,
+  getAuthUser,
+  User,
+} from '../../lib/api';
 
 export default function SharedAlbumsPage() {
   const { t, language } = useLanguage();
   const router = useRouter();
+
+  const [user, setUser] = useState<User | null>(null);
+  const [showAuthModal, setShowAuthModal] = useState(false);
+  const [showSelfieModal, setShowSelfieModal] = useState(false);
 
   const [albums, setAlbums] = useState<SharedAlbumItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -23,6 +48,13 @@ export default function SharedAlbumsPage() {
   const [createError, setCreateError] = useState<string | null>(null);
 
   const token = typeof window !== 'undefined' ? getAuthToken() : null;
+
+  useEffect(() => {
+    setUser(getAuthUser());
+    const onAuthChange = (e: any) => setUser(e.detail);
+    window.addEventListener('auth-changed', onAuthChange);
+    return () => window.removeEventListener('auth-changed', onAuthChange);
+  }, []);
 
   useEffect(() => {
     if (!token) {
@@ -67,98 +99,124 @@ export default function SharedAlbumsPage() {
   }
 
   return (
-    <main className="min-h-screen bg-[#F3F7FC] text-[#223751] px-4 sm:px-6 lg:px-8 py-10">
-      <div className="max-w-6xl mx-auto">
-        {/* Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-6 border-b border-[#DDE7F3] gap-4">
-          <div>
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#E3EDF8] text-[#3E6399] text-xs font-semibold uppercase tracking-wider mb-2">
-              <Lock size={12} />
-              {language === 'id' ? 'Akses Khusus Undangan' : 'Invite-Only Access'}
-            </div>
-            <h1 className="text-3xl font-extrabold tracking-tight text-[#223751]">
-              {language === 'id' ? 'Album Bersama' : 'Shared Albums'}
-            </h1>
-            <p className="mt-1 text-sm text-[#5076AE]">
-              {language === 'id'
-                ? 'Kurasi dan bagikan foto terbaik bersama teman dan keluarga tanpa mengurangi izin privasi acara asli.'
-                : 'Curate and share favorite event photos with friends and family with strict privacy isolation.'}
-            </p>
-          </div>
+    <div className="min-h-screen bg-[#FFF5DC] text-[#233958] flex flex-col font-sans">
+      {/* Universal PowerPlay Navbar */}
+      <Navbar
+        user={user}
+        onOpenAuth={() => setShowAuthModal(true)}
+        onOpenSelfie={() => setShowSelfieModal(true)}
+      />
 
-          {token && (
-            <button
-              onClick={() => setIsCreateOpen(true)}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#3E6399] hover:bg-[#2F4D77] text-white text-sm font-semibold shadow-sm transition-all focus:outline-none focus:ring-2 focus:ring-[#5076AE] focus:ring-offset-2"
-            >
-              <Plus size={16} />
-              {language === 'id' ? 'Buat Album Baru' : 'Create New Album'}
-            </button>
-          )}
+      {/* Breadcrumb Navigation */}
+      <div className="border-b-2 border-[#233958] bg-[#FFF5DC]">
+        <div className="max-w-7xl mx-auto px-6 py-3 flex items-center gap-2 text-xs font-mono text-[#233958]/70 overflow-x-auto">
+          <Link href="/" className="hover:text-[#233958] font-bold transition-colors">
+            {t('Home')}
+          </Link>
+          <ChevronRight size={13} className="text-[#233958]" />
+          <span className="text-[#233958] font-black truncate">
+            {language === 'id' ? 'Album Bersama' : 'Shared Albums'}
+          </span>
+        </div>
+      </div>
+
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12">
+        {/* Header Hero Ticket */}
+        <div className="bg-white rounded-3xl border-2 sm:border-3 border-[#233958] p-6 sm:p-8 shadow-[6px_6px_0_#233958] mb-8">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-6">
+            <div className="max-w-2xl">
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#FFCF36] border border-[#233958] text-[#233958] text-[11px] font-mono font-black uppercase tracking-wider mb-2 shadow-2xs">
+                <Lock size={12} />
+                <span>{language === 'id' ? 'Akses Khusus Undangan' : 'Invite-Only Access'}</span>
+              </div>
+              <h1 className="text-2xl sm:text-4xl font-black tracking-tight text-[#233958]">
+                {language === 'id' ? 'Album Bersama' : 'Shared Albums'}
+              </h1>
+              <p className="mt-2 text-xs sm:text-sm text-[#233958]/80 font-bold leading-relaxed">
+                {language === 'id'
+                  ? 'Kurasi dan bagikan foto terbaik bersama teman dan keluarga tanpa mengurangi batasan privasi acara asli.'
+                  : 'Curate and share favorite event photos with friends and family with strict privacy isolation.'}
+              </p>
+            </div>
+
+            {token && (
+              <button
+                onClick={() => setIsCreateOpen(true)}
+                className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#233958] hover:bg-[#1a2b40] text-[#FFCF36] border-2 border-[#233958] font-mono text-xs font-black uppercase tracking-wider shadow-[3px_3px_0_#233958] transition-all shrink-0"
+              >
+                <Plus size={16} />
+                <span>{language === 'id' ? 'Buat Album Baru' : 'Create New Album'}</span>
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Unauthenticated Prompt */}
         {!token && (
-          <div className="mt-12 text-center p-12 bg-white rounded-2xl border border-[#DDE7F3] shadow-sm max-w-md mx-auto">
-            <Lock size={40} className="mx-auto text-[#5076AE] mb-3" />
-            <h2 className="text-lg font-bold text-[#223751]">
+          <div className="mt-8 text-center p-8 sm:p-12 bg-white rounded-3xl border-2 sm:border-3 border-[#233958] shadow-[6px_6px_0_#233958] max-w-lg mx-auto">
+            <div className="w-16 h-16 rounded-2xl bg-[#FFCF36] border-2 border-[#233958] text-[#233958] flex items-center justify-center mx-auto mb-4 shadow-[3px_3px_0_#233958]">
+              <Lock size={30} />
+            </div>
+            <h2 className="text-xl font-black text-[#233958]">
               {language === 'id' ? 'Masuk untuk Melihat Album' : 'Sign in to View Albums'}
             </h2>
-            <p className="mt-2 text-sm text-[#5076AE]">
+            <p className="mt-2 text-xs font-bold text-[#233958]/70 leading-relaxed max-w-sm mx-auto">
               {language === 'id'
-                ? 'Album bersama bersifat privat khusus untuk anggota yang diundang.'
+                ? 'Album bersama bersifat privat khusus untuk anggota yang diundang secara langsung.'
                 : 'Shared albums are private and invite-only.'}
             </p>
-            <Link
-              href="/login"
-              className="mt-6 inline-flex items-center justify-center px-5 py-2.5 rounded-xl bg-[#3E6399] text-white text-sm font-semibold hover:bg-[#2F4D77] transition-all"
+            <button
+              onClick={() => setShowAuthModal(true)}
+              className="mt-6 inline-flex items-center justify-center px-6 py-3 rounded-xl bg-[#233958] hover:bg-[#1a2b40] text-[#FFCF36] border-2 border-[#233958] font-mono text-xs font-black uppercase tracking-wider shadow-[3px_3px_0_#233958] transition-all"
             >
               {language === 'id' ? 'Masuk Sekarang' : 'Sign In Now'}
-            </Link>
+            </button>
           </div>
         )}
 
         {/* Loading / Error States */}
         {token && loading && (
           <div className="mt-12 text-center py-16">
-            <div className="inline-block w-8 h-8 border-3 border-[#3E6399] border-t-transparent rounded-full animate-spin" />
-            <p className="mt-3 text-sm text-[#5076AE]">
+            <div className="inline-block w-10 h-10 border-4 border-[#233958] border-t-[#FFCF36] rounded-full animate-spin" />
+            <p className="mt-3 text-xs font-mono font-bold uppercase tracking-wider text-[#233958]">
               {language === 'id' ? 'Memuat album bersama...' : 'Loading shared albums...'}
             </p>
           </div>
         )}
 
         {token && !loading && error && (
-          <div className="mt-8 p-4 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm">
+          <div className="mt-6 p-4 rounded-xl bg-red-50 border-2 border-red-500 text-red-700 text-xs font-bold shadow-xs">
             {error}
           </div>
         )}
 
         {/* Empty State */}
         {token && !loading && !error && albums.length === 0 && (
-          <div className="mt-12 text-center py-16 bg-white rounded-2xl border border-[#DDE7F3] shadow-sm">
-            <ImageIcon size={44} className="mx-auto text-[#5076AE]/60 mb-3" />
-            <h2 className="text-lg font-bold text-[#223751]">
+          <div className="mt-8 text-center py-16 px-6 bg-white rounded-3xl border-2 sm:border-3 border-[#233958] shadow-[6px_6px_0_#233958] max-w-xl mx-auto">
+            <div className="w-16 h-16 rounded-2xl bg-[#FFCF36] border-2 border-[#233958] text-[#233958] flex items-center justify-center mx-auto mb-4 shadow-[3px_3px_0_#233958]">
+              <ImageIcon size={32} />
+            </div>
+            <h2 className="text-xl font-black text-[#233958]">
               {language === 'id' ? 'Belum Ada Album Bersama' : 'No Shared Albums Yet'}
             </h2>
-            <p className="mt-1 text-sm text-[#5076AE] max-w-md mx-auto">
+            <p className="mt-2 text-xs font-bold text-[#233958]/70 max-w-md mx-auto leading-relaxed">
               {language === 'id'
-                ? 'Buat album bersama pertama Anda untuk mengumpulkan foto dari berbagai acara dan undang keluarga atau teman.'
+                ? 'Buat album bersama pertama Anda untuk mengumpulkan foto dari berbagai acara dan undang keluarga atau sahabat.'
                 : 'Create your first shared album to curate photos from events and invite friends or family.'}
             </p>
             <button
               onClick={() => setIsCreateOpen(true)}
-              className="mt-6 inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#3E6399] text-white text-sm font-semibold hover:bg-[#2F4D77] transition-all"
+              className="mt-6 inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#FFCF36] hover:bg-[#ffd95e] text-[#233958] border-2 border-[#233958] font-mono text-xs font-black uppercase tracking-wider shadow-[3px_3px_0_#233958] transition-all"
             >
               <Plus size={16} />
-              {language === 'id' ? 'Buat Album Pertama' : 'Create First Album'}
+              <span>{language === 'id' ? 'Buat Album Pertama' : 'Create First Album'}</span>
             </button>
           </div>
         )}
 
         {/* Albums Grid */}
         {token && !loading && !error && albums.length > 0 && (
-          <div className="mt-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+          <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
             {albums.map((album) => {
               const roleLabel =
                 album.userRole === 'OWNER'
@@ -173,20 +231,13 @@ export default function SharedAlbumsPage() {
                   ? 'Penonton'
                   : 'Viewer';
 
-              const roleBadgeColor =
-                album.userRole === 'OWNER'
-                  ? 'bg-amber-100 text-amber-800 border-amber-200'
-                  : album.userRole === 'CONTRIBUTOR'
-                  ? 'bg-blue-100 text-blue-800 border-blue-200'
-                  : 'bg-slate-100 text-slate-800 border-slate-200';
-
               return (
                 <Link
                   key={album.id}
                   href={`/albums/${album.id}`}
-                  className="group block bg-white rounded-2xl border border-[#DDE7F3] shadow-sm hover:shadow-md transition-all overflow-hidden flex flex-col"
+                  className="group block bg-white rounded-2xl border-2 border-[#233958] shadow-[4px_4px_0_#233958] hover:shadow-[6px_6px_0_#233958] hover:-translate-y-0.5 transition-all overflow-hidden flex flex-col"
                 >
-                  <div className="h-44 bg-[#EAF0F8] relative flex items-center justify-center overflow-hidden">
+                  <div className="h-44 bg-[#FFF5DC] relative flex items-center justify-center overflow-hidden border-b-2 border-[#233958]">
                     {album.coverUrl ? (
                       <img
                         src={album.coverUrl}
@@ -194,37 +245,37 @@ export default function SharedAlbumsPage() {
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                       />
                     ) : (
-                      <ImageIcon size={48} className="text-[#A2B8D4]" />
+                      <ImageIcon size={48} className="text-[#233958]/30" />
                     )}
-                    <span
-                      className={`absolute top-3 right-3 text-xs font-semibold px-2.5 py-0.5 rounded-full border shadow-xs ${roleBadgeColor}`}
-                    >
+                    <span className="absolute top-3 right-3 text-[10px] font-mono font-black px-2.5 py-0.5 rounded-full border border-[#233958] bg-[#FFCF36] text-[#233958] shadow-xs uppercase">
                       {roleLabel}
                     </span>
                   </div>
 
                   <div className="p-5 flex-1 flex flex-col justify-between">
                     <div>
-                      <h3 className="font-bold text-lg text-[#223751] group-hover:text-[#3E6399] transition-colors line-clamp-1">
+                      <h3 className="font-black text-lg text-[#233958] group-hover:text-[#AD294F] transition-colors line-clamp-1">
                         {album.title}
                       </h3>
                       {album.description && (
-                        <p className="mt-1 text-xs text-[#5076AE] line-clamp-2">{album.description}</p>
+                        <p className="mt-1 text-xs text-[#233958]/70 font-bold line-clamp-2">
+                          {album.description}
+                        </p>
                       )}
                     </div>
 
-                    <div className="mt-5 pt-4 border-t border-[#F0F4FA] flex items-center justify-between text-xs text-[#5076AE]">
+                    <div className="mt-5 pt-4 border-t-2 border-[#233958]/10 flex items-center justify-between text-xs font-mono font-bold text-[#233958]/70">
                       <div className="flex items-center gap-3">
-                        <span className="flex items-center gap-1 font-medium">
-                          <ImageIcon size={13} />
+                        <span className="flex items-center gap-1">
+                          <ImageIcon size={13} className="text-[#233958]" />
                           {album.itemCount || 0} {language === 'id' ? 'foto' : 'photos'}
                         </span>
-                        <span className="flex items-center gap-1 font-medium">
-                          <Users size={13} />
+                        <span className="flex items-center gap-1">
+                          <Users size={13} className="text-[#233958]" />
                           {album.memberCount || 1} {language === 'id' ? 'anggota' : 'members'}
                         </span>
                       </div>
-                      <span className="inline-flex items-center gap-1 text-[#3E6399] font-semibold group-hover:translate-x-0.5 transition-transform">
+                      <span className="inline-flex items-center gap-1 text-[#233958] font-black group-hover:translate-x-0.5 transition-transform">
                         {language === 'id' ? 'Buka' : 'View'}
                         <ArrowRight size={13} />
                       </span>
@@ -238,26 +289,26 @@ export default function SharedAlbumsPage() {
 
         {/* Create Album Modal */}
         {isCreateOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40 backdrop-blur-xs">
-            <div className="bg-white rounded-2xl shadow-xl border border-[#DDE7F3] max-w-lg w-full p-6 animate-in fade-in zoom-in-95 duration-150">
-              <h2 className="text-xl font-bold text-[#223751]">
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
+            <div className="bg-white rounded-3xl shadow-[8px_8px_0_#233958] border-2 sm:border-3 border-[#233958] max-w-lg w-full p-6 sm:p-7 animate-in fade-in zoom-in-95 duration-150">
+              <h2 className="text-xl font-black text-[#233958]">
                 {language === 'id' ? 'Buat Album Bersama Baru' : 'Create New Shared Album'}
               </h2>
-              <p className="mt-1 text-xs text-[#5076AE]">
+              <p className="mt-1 text-xs font-bold text-[#233958]/70 leading-relaxed">
                 {language === 'id'
                   ? 'Album ini bersifat privat dan hanya dapat dilihat oleh anggota yang Anda undang secara langsung.'
                   : 'This album is private and only accessible to members you explicitly invite.'}
               </p>
 
               {createError && (
-                <div className="mt-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs">
+                <div className="mt-4 p-3 rounded-xl bg-red-50 border-2 border-red-500 text-red-700 text-xs font-bold">
                   {createError}
                 </div>
               )}
 
               <form onSubmit={handleCreate} className="mt-5 space-y-4">
                 <div>
-                  <label className="block text-xs font-semibold text-[#223751] mb-1">
+                  <label className="block text-xs font-black text-[#233958] mb-1 uppercase tracking-wide">
                     {language === 'id' ? 'Judul Album *' : 'Album Title *'}
                   </label>
                   <input
@@ -266,12 +317,12 @@ export default function SharedAlbumsPage() {
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
                     placeholder={language === 'id' ? 'Contoh: Momen Keluarga Bandung 2026' : 'e.g. Bandung Family Moments 2026'}
-                    className="w-full px-3.5 py-2.5 text-sm rounded-xl border border-[#DDE7F3] bg-[#F9FBFE] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#3E6399]"
+                    className="w-full px-3.5 py-2.5 text-xs font-bold rounded-xl border-2 border-[#233958] bg-white text-[#233958] placeholder-[#233958]/40 focus:outline-none focus:shadow-[2px_2px_0_#233958]"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-[#223751] mb-1">
+                  <label className="block text-xs font-black text-[#233958] mb-1 uppercase tracking-wide">
                     {language === 'id' ? 'Deskripsi (Opsional)' : 'Description (Optional)'}
                   </label>
                   <textarea
@@ -283,12 +334,12 @@ export default function SharedAlbumsPage() {
                         ? 'Catatan singkat tentang koleksi foto ini...'
                         : 'Short note about this curated collection...'
                     }
-                    className="w-full px-3.5 py-2 text-sm rounded-xl border border-[#DDE7F3] bg-[#F9FBFE] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#3E6399]"
+                    className="w-full px-3.5 py-2 text-xs font-bold rounded-xl border-2 border-[#233958] bg-white text-[#233958] placeholder-[#233958]/40 focus:outline-none focus:shadow-[2px_2px_0_#233958]"
                   />
                 </div>
 
-                <div className="p-3 rounded-xl bg-[#F3F7FC] border border-[#DDE7F3] flex items-start gap-2.5 text-xs text-[#5076AE]">
-                  <ShieldCheck size={16} className="text-[#3E6399] shrink-0 mt-0.5" />
+                <div className="p-3.5 rounded-xl bg-[#FFF5DC] border-2 border-[#233958]/20 flex items-start gap-2.5 text-xs font-bold text-[#233958]/80 leading-relaxed">
+                  <ShieldCheck size={18} className="text-[#233958] shrink-0 mt-0.5" />
                   <span>
                     {language === 'id'
                       ? 'Izin Privasi Terjamin: Berbagi foto di album ini tidak akan memperluas izin foto privat kepada anggota yang belum memiliki akses ke acara sumbernya.'
@@ -296,19 +347,19 @@ export default function SharedAlbumsPage() {
                   </span>
                 </div>
 
-                <div className="mt-6 flex items-center justify-end gap-3 pt-3 border-t border-[#F0F4FA]">
+                <div className="mt-6 flex items-center justify-end gap-3 pt-4 border-t-2 border-[#233958]/15">
                   <button
                     type="button"
                     onClick={() => setIsCreateOpen(false)}
                     disabled={isSubmitting}
-                    className="px-4 py-2 text-sm font-semibold text-[#5076AE] hover:text-[#223751] rounded-xl hover:bg-[#F3F7FC] transition-colors"
+                    className="px-4 py-2.5 text-xs font-mono font-black uppercase tracking-wider text-[#233958] hover:bg-[#FFF5DC] rounded-xl border-2 border-transparent hover:border-[#233958] transition-all"
                   >
                     {language === 'id' ? 'Batal' : 'Cancel'}
                   </button>
                   <button
                     type="submit"
                     disabled={isSubmitting || !title.trim()}
-                    className="px-5 py-2 text-sm font-semibold text-white bg-[#3E6399] hover:bg-[#2F4D77] rounded-xl shadow-xs transition-colors disabled:opacity-50"
+                    className="px-6 py-2.5 text-xs font-mono font-black uppercase tracking-wider text-[#FFCF36] bg-[#233958] hover:bg-[#1a2b40] rounded-xl border-2 border-[#233958] shadow-[3px_3px_0_#233958] transition-all disabled:opacity-50"
                   >
                     {isSubmitting
                       ? language === 'id'
@@ -323,7 +374,22 @@ export default function SharedAlbumsPage() {
             </div>
           </div>
         )}
-      </div>
-    </main>
+      </main>
+
+      {/* Auth & Selfie Modals for Navbar */}
+      <UserAuthModal
+        isOpen={showAuthModal}
+        onClose={() => setShowAuthModal(false)}
+        onSuccess={() => {
+          setShowAuthModal(false);
+          setUser(getAuthUser());
+        }}
+      />
+      <CamBoothModal
+        isOpen={showSelfieModal}
+        onClose={() => setShowSelfieModal(false)}
+        user={user}
+      />
+    </div>
   );
 }

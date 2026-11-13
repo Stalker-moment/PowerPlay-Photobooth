@@ -1,6 +1,6 @@
 import express from 'express';
 import cors from 'cors';
-import { PORT, CORS_ORIGINS } from './config.js';
+import { PORT, CORS_ORIGINS, CLIENT_VAULT_URL } from './config.js';
 import { ensureStorageDirs } from './services/storage.js';
 import authRouter from './routes/auth.js';
 import userRouter from './routes/user.js';
@@ -17,19 +17,55 @@ import notificationsRouter from './routes/notifications.js';
 import albumsRouter from './routes/albums.js';
 import boothRouter from './routes/booth.js';
 import { getSystemReadiness } from './services/systemService.js';
+import { cleanupExpiredMedia } from './services/retention.js';
 
 const app = express();
 
 // Ensure local disk storage exists
 ensureStorageDirs();
 
+// Standing periodic retention sweep (every 6 hours)
+const RETENTION_INTERVAL_MS = 6 * 60 * 60 * 1000;
+setInterval(async () => {
+  try {
+    const res = await cleanupExpiredMedia({ executedBy: 'SYSTEM_PERIODIC' });
+    if (res.deletedMediaCount > 0 || res.deletedFilesCount > 0) {
+      console.log(`[Retention Job] Cleaned up ${res.deletedMediaCount} expired records, ${res.deletedFilesCount} files.`);
+    }
+  } catch (err: any) {
+    console.error('[Retention Job] Error running periodic cleanup:', err.message);
+  }
+}, RETENTION_INTERVAL_MS);
+
 // Explicit CORS Origins
 app.use(
   cors({
     origin: (origin, callback) => {
-      // Allow requests with no origin (e.g. server-to-server, curl, local scripts)
+      // Allow requests with no origin (e.g. server-to-server, curl, local scripts, hardware bridge)
       if (!origin) return callback(null, true);
-      if (CORS_ORIGINS.includes('*') || CORS_ORIGINS.includes(origin)) {
+
+      let clientVaultOrigin: string | null = null;
+      try {
+        if (CLIENT_VAULT_URL) clientVaultOrigin = new URL(CLIENT_VAULT_URL).origin;
+      } catch {}
+
+      const isAllowed =
+        CORS_ORIGINS.includes('*') ||
+        CORS_ORIGINS.includes(origin) ||
+        (clientVaultOrigin !== null && origin === clientVaultOrigin) ||
+        /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin) ||
+        origin.endsWith('.vercel.app') ||
+        CORS_ORIGINS.some((allowed) => {
+          if (allowed.startsWith('*.')) {
+            return origin.endsWith(allowed.slice(2));
+          }
+          if (allowed.includes('://*.')) {
+            return origin.endsWith(allowed.split('://*.')[1]);
+          }
+          return false;
+        });
+
+      if (isAllowed) {
         return callback(null, true);
       }
       return callback(new Error(`CORS blocked for origin: ${origin}`));
@@ -38,8 +74,8 @@ app.use(
   })
 );
 
-app.use(express.json({ limit: '50mb' }));
-app.use(express.urlencoded({ limit: '50mb', extended: true }));
+app.use(express.json({ limit: '200mb' })); // High-resolution dual-asset booth payload (min limit: '50mb')
+app.use(express.urlencoded({ limit: '200mb', extended: true }));
 
 // Routes
 app.use('/api/auth', authRouter);

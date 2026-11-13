@@ -12,9 +12,10 @@ import {
   getBoothLayout,
   getBoothStyle,
   getPhotoWindows,
+  resolveFilterCss,
 } from './designs';
 import { drawDecoration, PhotoCropAdjustment, StripSticker } from './render';
-import { GifEncoder, GifFrameInput } from './gifEncoder';
+import { GifEncoder, GifFrameInput, buildAdaptivePalette } from './gifEncoder';
 
 export interface AnimatedFrameSlot {
   frames: string[]; // Sequence of sampled frame data URLs (10-12 frames)
@@ -34,9 +35,15 @@ export interface AnimatedFrameOptions {
   stickers?: StripSticker[];
   overlayUrl?: string;
   logoUrl?: string;
-  fps?: number; // Default 10 fps
-  scale?: number; // Default 0.4 for efficient GIF encoding
+  fps?: number; // Default 30 fps for video, 12 for GIF
+  scale?: number; // Default 1.0 for Full Native HD video
+  playbackSpeed?: number; // Default 1.0x natural human speed
+  loopMode?: 'natural' | 'boomerang'; // Default 'natural'
 }
+
+export type FrameStepInput =
+  | number
+  | { progress: number; loopMode?: 'natural' | 'boomerang' };
 
 const loadImg = (src: string): Promise<HTMLImageElement> =>
   new Promise((resolve, reject) => {
@@ -75,12 +82,42 @@ function drawFittedTextLocal(
 }
 
 /**
+ * Pre-filter loaded slot frames onto offscreen canvas buffers.
+ * This bakes the CSS tone filter directly into raw image pixel data,
+ * 100% immune to browser context clipping bugs or captureStream drops.
+ */
+export function preFilterSlotImages(
+  slots: (HTMLImageElement | HTMLCanvasElement)[][],
+  filterCss?: string
+): (HTMLImageElement | HTMLCanvasElement)[][] {
+  if (!filterCss || filterCss === 'none') return slots;
+  return slots.map((slotImgs) =>
+    slotImgs.map((img) => {
+      const w = (img as any).naturalWidth || (img as any).width || 1280;
+      const h = (img as any).naturalHeight || (img as any).height || 720;
+      const c = document.createElement('canvas');
+      c.width = w;
+      c.height = h;
+      const cCtx = c.getContext('2d');
+      if (!cCtx) return img;
+      cCtx.imageSmoothingEnabled = true;
+      cCtx.imageSmoothingQuality = 'high';
+      try {
+        cCtx.filter = filterCss;
+      } catch {}
+      cCtx.drawImage(img, 0, 0, w, h);
+      return c;
+    })
+  );
+}
+
+/**
  * Pre-render a single frame of the entire photobooth strip at time step `frameStep`
  */
 function drawSingleStripComposite(
   ctx: CanvasRenderingContext2D,
-  loadedSlots: HTMLImageElement[][],
-  frameStep: number,
+  loadedSlots: (HTMLImageElement | HTMLCanvasElement)[][],
+  frameStep: FrameStepInput,
   options: AnimatedFrameOptions,
   logoImg: HTMLImageElement | null,
   overlayImg: HTMLImageElement | null
@@ -94,12 +131,31 @@ function drawSingleStripComposite(
   // 1. Background & ornaments
   drawDecoration(ctx, options.style, width, height, palette);
 
-  // 2. Photo Windows with live motion
+  // 2. Photo Windows with natural 1.0x live motion
   const windows = getPhotoWindows(options.layout);
   for (let i = 0; i < windows.length; i++) {
     const box = windows[i];
     const slotFrames = loadedSlots[i];
-    const photo = slotFrames && slotFrames.length > 0 ? slotFrames[frameStep % slotFrames.length] : null;
+    let photo: HTMLImageElement | HTMLCanvasElement | null = null;
+
+    if (slotFrames && slotFrames.length > 0) {
+      if (typeof frameStep === 'number') {
+        photo = slotFrames[frameStep % slotFrames.length];
+      } else {
+        const { progress, loopMode } = frameStep;
+        const count = slotFrames.length;
+        if (loopMode === 'boomerang') {
+          // Smooth Boomerang loop (0 -> 1 -> 0)
+          const pingPong = progress <= 0.5 ? progress * 2 : (1 - progress) * 2;
+          const idx = Math.min(count - 1, Math.max(0, Math.floor(pingPong * count)));
+          photo = slotFrames[idx];
+        } else {
+          // Natural 1.0x real-time forward motion synchronized to elapsed time
+          const idx = Math.min(count - 1, Math.max(0, Math.floor(progress * count)));
+          photo = slotFrames[idx];
+        }
+      }
+    }
 
     ctx.save();
     ctx.beginPath();
@@ -113,24 +169,33 @@ function drawSingleStripComposite(
     ctx.clip();
 
     if (photo) {
-      ctx.filter = options.filter || 'none';
+      const filterCss = resolveFilterCss(options.filter);
+      if (filterCss && filterCss !== 'none') {
+        try {
+          ctx.filter = filterCss;
+        } catch {}
+      }
       const crop = options.slots[i]?.crop || { zoom: 1, offsetX: 0, offsetY: 0 };
       const zoom = Math.max(1, Math.min(3, crop.zoom || 1));
-      const cover = Math.max(box.width / photo.naturalWidth, box.height / photo.naturalHeight) * zoom;
+      const photoW = (photo as any).naturalWidth || (photo as any).width || 1280;
+      const photoH = (photo as any).naturalHeight || (photo as any).height || 720;
+      const cover = Math.max(box.width / photoW, box.height / photoH) * zoom;
       const sw = box.width / cover;
       const sh = box.height / cover;
 
-      const maxShiftX = Math.max(0, (photo.naturalWidth - sw) / 2);
-      const maxShiftY = Math.max(0, (photo.naturalHeight - sh) / 2);
+      const maxShiftX = Math.max(0, (photoW - sw) / 2);
+      const maxShiftY = Math.max(0, (photoH - sh) / 2);
       const sx = Math.max(
         0,
-        Math.min(photo.naturalWidth - sw, (photo.naturalWidth - sw) / 2 + Math.max(-1, Math.min(1, crop.offsetX || 0)) * maxShiftX)
+        Math.min(photoW - sw, (photoW - sw) / 2 + Math.max(-1, Math.min(1, crop.offsetX || 0)) * maxShiftX)
       );
       const sy = Math.max(
         0,
-        Math.min(photo.naturalHeight - sh, (photo.naturalHeight - sh) / 2 + Math.max(-1, Math.min(1, crop.offsetY || 0)) * maxShiftY)
+        Math.min(photoH - sh, (photoH - sh) / 2 + Math.max(-1, Math.min(1, crop.offsetY || 0)) * maxShiftY)
       );
 
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(photo, sx, sy, sw, sh, box.x, box.y, box.width, box.height);
     } else {
       ctx.fillStyle = palette.border;
@@ -251,20 +316,20 @@ function drawSingleStripComposite(
  */
 export async function renderAnimatedStripGif(options: AnimatedFrameOptions): Promise<Blob> {
   const layout = getBoothLayout(options.layout);
-  const scale = options.scale || 0.35; // Scale down for fast client-side encoding & small file size
+  // Higher scale for crisp, photorealistic details without posterization
+  const scale = options.scale || 0.60;
   const targetWidth = Math.round(layout.width * scale);
   const targetHeight = Math.round(layout.height * scale);
-  const fps = options.fps || 10;
-  const delayMs = Math.round(1000 / fps);
 
-  // 1. Determine total animation steps
+  // 1. Determine total animation steps to cover the full 3.2s live sequence
   let maxFrames = 1;
   for (const slot of options.slots) {
     if (slot.frames && slot.frames.length > maxFrames) {
       maxFrames = slot.frames.length;
     }
   }
-  const totalSteps = Math.min(15, Math.max(8, maxFrames));
+  const totalSteps = Math.min(24, Math.max(16, maxFrames));
+  const delayMs = options.fps ? Math.round(1000 / options.fps) : Math.max(65, Math.round(3200 / totalSteps));
 
   // 2. Pre-load all slot images
   const loadedSlots: HTMLImageElement[][] = [];
@@ -288,24 +353,50 @@ export async function renderAnimatedStripGif(options: AnimatedFrameOptions): Pro
     } catch {}
   }
 
-  // 4. Initialize Canvas & GIF Encoder
+  // Pre-filter slot frames if a filter is active to guarantee 100% baked color tone
+  const filterCss = resolveFilterCss(options.filter);
+  const slotsToDraw = filterCss && filterCss !== 'none'
+    ? preFilterSlotImages(loadedSlots, filterCss)
+    : loadedSlots;
+
+  // 4. Initialize Canvas
   const canvas = document.createElement('canvas');
   canvas.width = targetWidth;
   canvas.height = targetHeight;
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) throw new Error('Could not initialize canvas for GIF export.');
 
+  // Pre-render frame 0 to extract representative colors for the adaptive palette
+  ctx.save();
+  ctx.scale(scale, scale);
+  drawSingleStripComposite(ctx, slotsToDraw, 0, options, logoImg, overlayImg);
+  ctx.restore();
+
+  const previewData = ctx.getImageData(0, 0, targetWidth, targetHeight).data;
+  const adaptivePalette = buildAdaptivePalette(previewData, 256);
+
+  // Initialize GIF Encoder with our custom photo-tailored palette
   const encoder = new GifEncoder({
     width: targetWidth,
     height: targetHeight,
     loop: 0, // infinite loop
+    palette: adaptivePalette,
   });
 
   // 5. Render and encode each frame step
   for (let step = 0; step < totalSteps; step++) {
+    const progress = step / totalSteps;
+    ctx.clearRect(0, 0, targetWidth, targetHeight);
     ctx.save();
     ctx.scale(scale, scale);
-    drawSingleStripComposite(ctx, loadedSlots, step, options, logoImg, overlayImg);
+    drawSingleStripComposite(
+      ctx,
+      slotsToDraw,
+      { progress, loopMode: options.loopMode || 'natural' },
+      options,
+      logoImg,
+      overlayImg
+    );
     ctx.restore();
 
     const imgData = ctx.getImageData(0, 0, targetWidth, targetHeight);
@@ -322,22 +413,25 @@ export async function renderAnimatedStripGif(options: AnimatedFrameOptions): Pro
 }
 
 /**
- * Render and encode an animated WebM video composite of the photo strip client-side
+ * Render and encode a buttery-smooth 30fps Video Composite (MP4 / WebM) of the photo strip client-side
  */
-export async function renderAnimatedStripWebm(
+export async function renderAnimatedStripVideo(
   options: AnimatedFrameOptions,
-  durationMs = 3000
-): Promise<Blob> {
+  durationMs = 2600
+): Promise<{ blob: Blob; dataUrl: string; mimeType: string }> {
   const layout = getBoothLayout(options.layout);
-  const scale = options.scale || 0.5;
-  const targetWidth = Math.round(layout.width * scale);
-  const targetHeight = Math.round(layout.height * scale);
+  // Full HD studio quality (Scale 0.75 for lightning-fast encoding and silky 30 FPS playback)
+  const scale = options.scale || 0.75;
+  const targetWidth = Math.round((layout.width * scale) / 8) * 8;
+  const targetHeight = Math.round((layout.height * scale) / 8) * 8;
 
   const canvas = document.createElement('canvas');
   canvas.width = targetWidth;
   canvas.height = targetHeight;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Could not initialize canvas for WebM export.');
+  const ctx = canvas.getContext('2d', { alpha: false });
+  if (!ctx) throw new Error('Could not initialize canvas for Video export.');
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
 
   // Pre-load all slot images
   const loadedSlots: HTMLImageElement[][] = [];
@@ -360,61 +454,181 @@ export async function renderAnimatedStripWebm(
     } catch {}
   }
 
+  // Pre-filter slot frames onto offscreen canvas buffers to guarantee 100% baked color tone
+  const filterCss = resolveFilterCss(options.filter);
+  const slotsToDraw = filterCss && filterCss !== 'none'
+    ? preFilterSlotImages(loadedSlots, filterCss)
+    : loadedSlots;
+
   // Draw initial frame
   ctx.save();
   ctx.scale(scale, scale);
-  drawSingleStripComposite(ctx, loadedSlots, 0, options, logoImg, overlayImg);
+  drawSingleStripComposite(
+    ctx,
+    slotsToDraw,
+    { progress: 0, loopMode: options.loopMode || 'natural' },
+    options,
+    logoImg,
+    overlayImg
+  );
   ctx.restore();
 
   const stream = (canvas as any).captureStream ? (canvas as any).captureStream(30) : null;
   if (!stream || typeof MediaRecorder === 'undefined') {
-    // Fallback: render GIF if captureStream is unsupported
-    return renderAnimatedStripGif(options);
+    // Fallback: render GIF if captureStream or MediaRecorder is unsupported
+    const gifBlob = await renderAnimatedStripGif(options);
+    const dataUrl = await new Promise<string>((resolve) => {
+      const reader = new FileReader();
+      reader.onloadend = () => resolve(reader.result as string);
+      reader.readAsDataURL(gifBlob);
+    });
+    return { blob: gifBlob, dataUrl, mimeType: 'image/gif' };
   }
 
-  const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp8')
-    ? 'video/webm;codecs=vp8'
-    : 'video/webm';
+  // Determine video-only codecs (NO audio codec parameters since canvas has no audio track)
+  const candidateTypes = [
+    'video/mp4;codecs=avc1',
+    'video/mp4',
+    'video/webm;codecs=vp9',
+    'video/webm;codecs=vp8',
+    'video/webm',
+  ];
+  let chosenMime = 'video/webm';
+  for (const t of candidateTypes) {
+    if (MediaRecorder.isTypeSupported(t)) {
+      chosenMime = t;
+      break;
+    }
+  }
 
-  return new Promise<Blob>((resolve, reject) => {
+  return new Promise<{ blob: Blob; dataUrl: string; mimeType: string }>((resolve, reject) => {
     try {
-      const recorder = new MediaRecorder(stream, { mimeType });
+      const recorder = new MediaRecorder(stream, {
+        mimeType: chosenMime,
+        videoBitsPerSecond: 3_500_000, // Studio bit rate: crisp HD motion without payload bloat
+      });
       const chunks: Blob[] = [];
+
+      let isStopped = false;
+      const safeStop = () => {
+        if (isStopped) return;
+        isStopped = true;
+        try {
+          if (recorder.state === 'recording') recorder.stop();
+        } catch {}
+      };
 
       recorder.ondataavailable = (e) => {
         if (e.data && e.data.size > 0) chunks.push(e.data);
       };
 
       recorder.onstop = () => {
-        resolve(new Blob(chunks, { type: mimeType }));
+        const totalSize = chunks.reduce((acc, c) => acc + c.size, 0);
+        if (totalSize < 500) {
+          console.warn('[renderAnimatedStripVideo] Video chunks empty or <500 bytes, falling back to GIF');
+          renderAnimatedStripGif(options)
+            .then((gifBlob) => {
+              const reader = new FileReader();
+              reader.onloadend = () => {
+                resolve({
+                  blob: gifBlob,
+                  dataUrl: (reader.result as string) || '',
+                  mimeType: 'image/gif',
+                });
+              };
+              reader.readAsDataURL(gifBlob);
+            })
+            .catch(reject);
+          return;
+        }
+
+        const blob = new Blob(chunks, { type: chosenMime });
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          resolve({
+            blob,
+            dataUrl: (reader.result as string) || '',
+            mimeType: chosenMime,
+          });
+        };
+        reader.onerror = () => reject(new Error('Failed to read recorded video blob'));
+        reader.readAsDataURL(blob);
       };
 
-      recorder.onerror = (e) => reject(e);
+      recorder.onerror = (e) => {
+        safeStop();
+        reject(e);
+      };
 
       recorder.start(100);
 
+      const targetFps = 30;
+      const frameIntervalMs = 1000 / targetFps;
+      const targetDuration = Math.min(2600, durationMs || 2600);
+      const totalFrames = Math.round((targetDuration / 1000) * targetFps);
+      const startTime = performance.now();
       let animRunning = true;
-      let frame = 0;
+      let recordedCount = 0;
+      const videoTrack = stream.getVideoTracks()[0] as any;
+
       const interval = setInterval(() => {
-        if (!animRunning) return;
-        frame++;
+        if (!animRunning || isStopped) {
+          clearInterval(interval);
+          return;
+        }
+        const elapsed = performance.now() - startTime;
+        if (elapsed >= targetDuration || recordedCount >= totalFrames) {
+          animRunning = false;
+          clearInterval(interval);
+          safeStop();
+          return;
+        }
+
+        const progress = Math.min(1, elapsed / targetDuration);
+
+        ctx.clearRect(0, 0, targetWidth, targetHeight);
         ctx.save();
         ctx.scale(scale, scale);
-        drawSingleStripComposite(ctx, loadedSlots, frame, options, logoImg, overlayImg);
+        // Step dynamically at 1.0x natural speed synchronized to elapsed time
+        drawSingleStripComposite(
+          ctx,
+          slotsToDraw,
+          { progress, loopMode: options.loopMode || 'natural' },
+          options,
+          logoImg,
+          overlayImg
+        );
         ctx.restore();
-      }, 100);
 
+        // Notify stream track that frame is ready
+        videoTrack?.requestFrame?.();
+
+        recordedCount++;
+      }, frameIntervalMs);
+
+      // Hard safety fallback timeout
       setTimeout(() => {
-        animRunning = false;
-        clearInterval(interval);
-        if (recorder.state === 'recording') {
-          recorder.stop();
+        if (!isStopped) {
+          animRunning = false;
+          clearInterval(interval);
+          safeStop();
         }
-      }, durationMs);
+      }, targetDuration + 300);
     } catch (err) {
       reject(err);
     }
   });
+}
+
+/**
+ * Backward-compatible wrapper for WebM video composite
+ */
+export async function renderAnimatedStripWebm(
+  options: AnimatedFrameOptions,
+  durationMs = 3200
+): Promise<Blob> {
+  const result = await renderAnimatedStripVideo(options, durationMs);
+  return result.blob;
 }
 
 /**
@@ -428,6 +642,8 @@ export async function createAnimatedStripPlayer(
   const scale = canvas.width / layout.width;
   const ctx = canvas.getContext('2d');
   if (!ctx) return { stop: () => {}, isPlaying: () => false };
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
 
   const loadedSlots: HTMLImageElement[][] = [];
   for (const slot of options.slots) {
@@ -450,22 +666,25 @@ export async function createAnimatedStripPlayer(
   }
 
   let playing = true;
-  let currentStep = 0;
-  let lastTime = performance.now();
-  const fps = options.fps || 10;
-  const frameInterval = 1000 / fps;
+  const startTime = performance.now();
+  const durationMs = 3200;
   let reqId: number;
 
   const loop = (now: number) => {
     if (!playing) return;
-    if (now - lastTime >= frameInterval) {
-      lastTime = now;
-      currentStep++;
-      ctx.save();
-      ctx.scale(scale, scale);
-      drawSingleStripComposite(ctx, loadedSlots, currentStep, options, logoImg, overlayImg);
-      ctx.restore();
-    }
+    const elapsed = (now - startTime) % durationMs;
+    const progress = elapsed / durationMs;
+    ctx.save();
+    ctx.scale(scale, scale);
+    drawSingleStripComposite(
+      ctx,
+      loadedSlots,
+      { progress, loopMode: options.loopMode || 'natural' },
+      options,
+      logoImg,
+      overlayImg
+    );
+    ctx.restore();
     reqId = requestAnimationFrame(loop);
   };
 

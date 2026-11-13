@@ -457,7 +457,7 @@ router.post('/forgot-password', forgotPasswordLimiter.check, async (req: Request
         },
       });
 
-      if (NODE_ENV === 'test') {
+      if (NODE_ENV === 'test' || ALLOW_DEMO_AUTH) {
         testToken = rawToken;
       }
     }
@@ -508,8 +508,12 @@ router.post('/reset-password', async (req: Request, res: Response) => {
     // Hash new password
     const passwordHash = await bcrypt.hash(newPassword, 10);
 
-    // Update password, mark token as used, and increment tokenVersion to revoke all existing sessions
-    await prisma.$transaction([
+    // Atomically claim the reset token and update user password + tokenVersion in transaction
+    const [tokenUpdate] = await prisma.$transaction([
+      prisma.passwordResetToken.updateMany({
+        where: { id: resetRecord.id, usedAt: null },
+        data: { usedAt: new Date() },
+      }),
       prisma.user.update({
         where: { id: resetRecord.userId },
         data: {
@@ -517,11 +521,11 @@ router.post('/reset-password', async (req: Request, res: Response) => {
           tokenVersion: { increment: 1 },
         },
       }),
-      prisma.passwordResetToken.update({
-        where: { id: resetRecord.id },
-        data: { usedAt: new Date() },
-      }),
     ]);
+
+    if (tokenUpdate.count === 0) {
+      return res.status(400).json({ error: 'This password reset token has already been used or is currently being processed.' });
+    }
 
     res.json({
       success: true,
@@ -530,6 +534,138 @@ router.post('/reset-password', async (req: Request, res: Response) => {
   } catch (error: any) {
     console.error('Error in /reset-password:', error);
     res.status(500).json({ error: 'Failed to reset password.' });
+  }
+});
+
+// 6b. EMAIL VERIFICATION: SEND VERIFICATION EMAIL
+router.post('/send-verification', async (req: Request, res: Response) => {
+  try {
+    const { email } = req.body;
+    let targetEmail: string | undefined = email;
+
+    // If caller provided a bearer token, check authenticated user
+    const authHeader = req.headers.authorization;
+    if (authHeader?.startsWith('Bearer ')) {
+      try {
+        const payload = jwt.verify(authHeader.split(' ')[1], JWT_SECRET) as any;
+        if (payload?.userId) {
+          const authed = await prisma.user.findUnique({ where: { id: payload.userId } });
+          if (authed) targetEmail = authed.email;
+        }
+      } catch {
+        // Fall back to body email if token is invalid
+      }
+    }
+
+    if (!targetEmail || !targetEmail.includes('@')) {
+      return res.status(400).json({ error: 'Valid email is required.' });
+    }
+
+    const cleanEmail = targetEmail.trim().toLowerCase();
+    const user = await prisma.user.findUnique({ where: { email: cleanEmail } });
+
+    let testVerificationToken: string | undefined = undefined;
+
+    if (user && !user.isEmailVerified) {
+      // Invalidate existing unused tokens for this user
+      await prisma.emailVerificationToken.updateMany({
+        where: { userId: user.id, usedAt: null },
+        data: { usedAt: new Date() },
+      });
+
+      const rawToken = crypto.randomBytes(32).toString('hex');
+      const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+      const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24 hours expiry
+
+      await prisma.emailVerificationToken.create({
+        data: {
+          tokenHash,
+          userId: user.id,
+          expiresAt,
+        },
+      });
+
+      if (NODE_ENV === 'test' || ALLOW_DEMO_AUTH) {
+        testVerificationToken = rawToken;
+      }
+
+      await recordAuditLog('AUTH_VERIFICATION_SENT', {
+        userId: user.id,
+        userEmail: cleanEmail,
+        ipAddress: req.ip || req.socket.remoteAddress || 'unknown',
+      });
+    }
+
+    res.json({
+      success: true,
+      message: 'If an unverified account exists with this email, verification instructions have been dispatched.',
+      ...(testVerificationToken ? { debugToken: testVerificationToken } : {}),
+    });
+  } catch (error: any) {
+    console.error('Error in /send-verification:', error);
+    res.status(500).json({ error: 'Failed to process email verification request.' });
+  }
+});
+
+// 6c. EMAIL VERIFICATION: CONFIRM VERIFICATION
+router.post('/verify-email', async (req: Request, res: Response) => {
+  try {
+    const { token } = req.body;
+
+    if (!token || typeof token !== 'string') {
+      return res.status(400).json({ error: 'Verification token is required.' });
+    }
+
+    const tokenHash = crypto.createHash('sha256').update(token.trim()).digest('hex');
+
+    const verifyRecord = await prisma.emailVerificationToken.findUnique({
+      where: { tokenHash },
+      include: { user: true },
+    });
+
+    if (!verifyRecord) {
+      return res.status(400).json({ error: 'Invalid or expired verification token.' });
+    }
+
+    if (verifyRecord.usedAt !== null) {
+      return res.status(400).json({ error: 'This verification token has already been used.' });
+    }
+
+    if (verifyRecord.expiresAt < new Date()) {
+      return res.status(400).json({ error: 'This verification token has expired.' });
+    }
+
+    // Atomically mark token as used and set isEmailVerified = true
+    const [tokenUpdate, updatedUser] = await prisma.$transaction([
+      prisma.emailVerificationToken.updateMany({
+        where: { id: verifyRecord.id, usedAt: null },
+        data: { usedAt: new Date() },
+      }),
+      prisma.user.update({
+        where: { id: verifyRecord.userId },
+        data: { isEmailVerified: true },
+        select: USER_SELECT_FIELDS,
+      }),
+    ]);
+
+    if (tokenUpdate.count === 0) {
+      return res.status(400).json({ error: 'This verification token has already been used or is currently being processed.' });
+    }
+
+    await recordAuditLog('AUTH_EMAIL_VERIFIED', {
+      userId: updatedUser.id,
+      userEmail: updatedUser.email,
+      ipAddress: req.ip || req.socket.remoteAddress || 'unknown',
+    });
+
+    res.json({
+      success: true,
+      message: 'Email address has been successfully verified.',
+      user: updatedUser,
+    });
+  } catch (error: any) {
+    console.error('Error in /verify-email:', error);
+    res.status(500).json({ error: 'Failed to verify email.' });
   }
 });
 

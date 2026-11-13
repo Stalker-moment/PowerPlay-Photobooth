@@ -5,6 +5,7 @@ import {
   getBoothLayout,
   getBoothStyle,
   getPhotoWindows,
+  resolveFilterCss,
 } from './designs';
 
 export interface StripSticker {
@@ -91,7 +92,42 @@ export function drawDecoration(
   ctx.fillStyle = palette.border;
   ctx.lineWidth = 3 * unit;
 
-  if (style === 'gingham') {
+  if (style === 'powerplay-arcade') {
+    // Bold neo-brutalist inner border
+    ctx.lineWidth = 6 * unit;
+    ctx.strokeStyle = '#233958';
+    ctx.strokeRect(18 * unit, 18 * unit, width - 36 * unit, height - 36 * unit);
+    // Retro stars in top and bottom corners
+    ctx.fillStyle = '#233958';
+    star(ctx, 42 * unit, 42 * unit, 14 * unit);
+    star(ctx, width - 42 * unit, 42 * unit, 14 * unit);
+    star(ctx, 42 * unit, height - 42 * unit, 14 * unit);
+    star(ctx, width - 42 * unit, height - 42 * unit, 14 * unit);
+    // Subtle arcade side dots
+    for (let y = 140 * unit; y < height - 120 * unit; y += 180 * unit) {
+      ctx.beginPath();
+      ctx.arc(28 * unit, y, 4 * unit, 0, Math.PI * 2);
+      ctx.arc(width - 28 * unit, y, 4 * unit, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (style === 'powerplay-cream') {
+    // Elegant double frame with vintage corner brackets
+    ctx.lineWidth = 4 * unit;
+    ctx.strokeStyle = '#233958';
+    ctx.strokeRect(20 * unit, 20 * unit, width - 40 * unit, height - 40 * unit);
+    ctx.lineWidth = 1.5 * unit;
+    ctx.strokeRect(28 * unit, 28 * unit, width - 56 * unit, height - 56 * unit);
+    ctx.fillStyle = '#233958';
+    // Corner accent diamonds
+    for (const [cx, cy] of [
+      [24 * unit, 24 * unit],
+      [width - 24 * unit, 24 * unit],
+      [24 * unit, height - 24 * unit],
+      [width - 24 * unit, height - 24 * unit]
+    ]) {
+      ctx.fillRect(cx - 3 * unit, cy - 3 * unit, 6 * unit, 6 * unit);
+    }
+  } else if (style === 'gingham') {
     ctx.save();
     ctx.globalAlpha = 0.48;
     for (let x = 0; x < width; x += 92 * unit) ctx.fillRect(x, 0, 46 * unit, height);
@@ -252,7 +288,7 @@ export async function renderPhotoStrip(options: StripOptions) {
     ctx.clip();
 
     if (photo) {
-      ctx.filter = options.filter || 'none';
+      ctx.filter = resolveFilterCss(options.filter);
       const crop = options.cropAdjustments?.[i] || { zoom: 1, offsetX: 0, offsetY: 0 };
       const zoom = Math.max(1, Math.min(3, crop.zoom || 1));
       const cover = Math.max(box.width / photo.naturalWidth, box.height / photo.naturalHeight) * zoom;

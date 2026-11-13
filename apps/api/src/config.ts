@@ -21,6 +21,7 @@ export const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '922993970082-r1
 
 // Security & Production Policies
 export const ALLOW_DEMO_AUTH = process.env.ALLOW_DEMO_AUTH === 'true';
+export const CLIENT_VAULT_URL = (process.env.CLIENT_VAULT_URL || process.env.NEXT_PUBLIC_CLIENT_VAULT_URL || '').replace(/\/+$/, '');
 export const CORS_ORIGINS = (process.env.CORS_ORIGIN || process.env.CORS_ORIGINS || 'http://localhost:3000,http://127.0.0.1:3000')
   .split(',')
   .map((s) => s.trim())

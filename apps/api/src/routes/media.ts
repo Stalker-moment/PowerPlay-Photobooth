@@ -438,11 +438,15 @@ router.get('/my-media', authMiddleware, async (req: AuthRequest, res: Response) 
   try {
     const user = await prisma.user.findUnique({
       where: { id: userId },
-      select: { id: true, name: true, email: true, role: true, avatarUrl: true, hasScannedFace: true },
+      select: { id: true, name: true, email: true, role: true, avatarUrl: true, hasScannedFace: true, phoneNumber: true },
     });
 
     if (!user) {
       return res.status(404).json({ error: 'User not found' });
+    }
+
+    if (!user.name?.trim() || !user.phoneNumber?.trim() || !user.email?.trim()) {
+      return res.status(403).json({ code: 'PROFILE_REQUIRED', error: 'Lengkapi data diri sebelum mencari foto.' });
     }
 
     if (!user.hasScannedFace) {

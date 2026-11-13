@@ -9,7 +9,8 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
-const jwt = require('C:/MyProject/PowerPlay-Photobooth/apps/api/node_modules/jsonwebtoken');
+const jwt = require('../apps/api/node_modules/jsonwebtoken');
+import { prisma } from '../apps/api/dist/prisma.js';
 
 const API_BASE = 'http://localhost:4000/api';
 const BRIDGE_BASE = 'http://127.0.0.1:8765';
@@ -19,14 +20,25 @@ const SAMPLE_PNG_BASE64 = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAA
 
 // JWT fixture for organizer-scoped calls using existing DB user
 const JWT_SECRET = process.env.JWT_SECRET || 'event-ai-gallery-super-secret-jwt-key-2026';
-const ORGANIZER_ID = 'e3cff5c1-a003-4ec3-80e3-b35452119e53';
-const organizerToken = jwt.sign({ userId: ORGANIZER_ID, role: 'ORGANIZER', tokenVersion: 1 }, JWT_SECRET);
+let organizerToken = '';
 
 function authHeaders() {
   return { 'Content-Type': 'application/json', 'Authorization': `Bearer ${organizerToken}` };
 }
 
 async function runEndToEndSimulation() {
+  let organizer = await prisma.user.findFirst({ where: { role: 'ORGANIZER' } });
+  if (!organizer) {
+    organizer = await prisma.user.create({
+      data: {
+        email: `sim-org-${Date.now()}@example.com`,
+        name: 'Simulation Organizer',
+        role: 'ORGANIZER',
+        isEmailVerified: true,
+      }
+    });
+  }
+  organizerToken = jwt.sign({ userId: organizer.id, email: organizer.email, role: organizer.role, tokenVersion: organizer.tokenVersion }, JWT_SECRET);
   console.log('\n=============================================================');
   console.log('CAM. EVENT PHOTOBOOTH: LIVE END-TO-END FLOW SIMULATION');
   console.log('=============================================================\n');
@@ -126,7 +138,6 @@ async function runEndToEndSimulation() {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      image_path: 'C:\\MyProject\\PowerPlay-Photobooth\\storage\\originals\\1793865464499-dab326ce.png',
       copies: 1,
       dry_run: true
     })

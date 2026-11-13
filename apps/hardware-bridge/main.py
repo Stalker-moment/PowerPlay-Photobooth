@@ -40,7 +40,9 @@ async def lifespan(app: FastAPI):
     await camera_manager.initialize()
     status = camera_manager.get_telemetry()
     print(f"[CAM. Hardware Bridge] Camera active: {status.model} ({status.adapter})")
+    reconnect_task = asyncio.create_task(camera_manager.start_reconnect_loop())
     yield
+    reconnect_task.cancel()
     print("[CAM. Hardware Bridge] Shutting down camera adapters...")
     await camera_manager.shutdown()
 
@@ -89,6 +91,7 @@ def get_health():
     """System health inspection for Electron and Web kiosk."""
     cam_status = camera_manager.get_telemetry()
     printers = printer_spooler.list_printers()
+    detailed_printers = printer_spooler.get_printers_detailed()
     outbox_stats = outbox_queue.get_stats()
 
     return {
@@ -99,6 +102,7 @@ def get_health():
         "printers": {
             "count": len(printers),
             "available": printers,
+            "detailed": detailed_printers,
             "default": printer_spooler.default_printer or (printers[0] if printers else None)
         },
         "outbox": outbox_stats.model_dump(),
@@ -110,6 +114,32 @@ def get_health():
 def get_camera_status():
     """Returns telemetry of connected camera hardware."""
     return camera_manager.get_telemetry()
+
+
+@app.get("/api/camera/devices")
+def list_camera_devices():
+    """Enumerates all detected physical and virtual camera devices with capability flags."""
+    devices = camera_manager.enumerate_devices()
+    return {
+        "success": True,
+        "count": len(devices),
+        "devices": devices,
+        "active_adapter": camera_manager.get_telemetry().model_dump()
+    }
+
+
+@app.get("/api/print/status")
+def get_printer_status():
+    """Returns detected printers, detailed hardware status, default printer, and spooler health."""
+    printers = printer_spooler.list_printers()
+    detailed = printer_spooler.get_printers_detailed()
+    return {
+        "status": "READY",
+        "count": len(printers),
+        "available": printers,
+        "detailed": detailed,
+        "default": printer_spooler.default_printer or (printers[0] if printers else None)
+    }
 
 
 @app.post("/api/camera/switch")
@@ -144,6 +174,16 @@ async def capture_photo(req: CaptureRequest):
         raise HTTPException(status_code=500, detail=result.error or "Capture failed")
 
     return result
+
+
+@app.post("/api/camera/test")
+async def test_camera_shutter():
+    """
+    Triggers an instant test capture from the active camera driver
+    and returns a base64 thumbnail, timestamp, and device telemetry.
+    """
+    res = await camera_manager.test_capture()
+    return res
 
 
 @app.post("/api/compose")

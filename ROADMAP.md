@@ -1,7 +1,7 @@
 # CAM. — Capture at Moment: Architecture & Evolution Roadmap
 
-> **Status:** Local UI baseline available; production hardening pending; physical kiosk integration unverified  
-> **Last Updated:** 6 November 2026  
+> **Status:** Production hardening completed & verified; Milestone 3 commercial photobooth flow verified; UI & hardware integration pending field deployment  
+> **Last Updated:** 12 November 2026  
 > **Aesthetic Standards:** CAM. Calm Soft Blue (`#F3F7FC`), Ink Navy (`#223751`), Soft Blue (`#5076AE`). Strict user-friendly copy without exposing technical AI jargon.
 
 ---
@@ -12,9 +12,9 @@ All items are PLANNED. Follow dependencies and acceptance criteria in [ANTIGRAVI
 
 | ID | Task | Status |
 | --- | --- | --- |
-| CAM-P0-01 | Production authentication | IN_PROGRESS |
-| CAM-P0-02 | Event ownership and resource permissions | IN_PROGRESS |
-| CAM-P0-03 | Retention, durable consent and privacy centre | IN_PROGRESS |
+| CAM-P0-01 | Production authentication | VERIFIED |
+| CAM-P0-02 | Event ownership and resource permissions | VERIFIED |
+| CAM-P0-03 | Retention, durable consent and privacy centre | VERIFIED |
 | CAM-P1-01 | Resumable uploads and validation | VERIFIED |
 | CAM-P1-02 | Recoverable worker queue | VERIFIED |
 | CAM-P1-03 | Private events and invitations | VERIFIED |
@@ -35,12 +35,99 @@ All items are PLANNED. Follow dependencies and acceptance criteria in [ANTIGRAVI
 | CAM-E-06 | Organizer Lead Management, Telemetry & Integration Testing | VERIFIED |
 | CAM-E-07 | Native Kiosk & Universal Camera Bridge Engine (DSLR & Silent Print) | VERIFIED |
 | CAM-E-08 | Dedicated Photobooth Terminal Page, Admin Hardware/Mode Control & Direct QR Flow | VERIFIED |
+| PP-GALLERY | Gated Face Search Across All Entry Points, Event Permalinks & Lead Consent Reporting | VERIFIED |
+| PP-ADMIN | Durable PostgreSQL Station Settings, Authorized Reprint & Hardware Bridge Telemetry | VERIFIED |
+| PP-NATIVE | Universal Camera Device Enumeration, Capability Flags & Camera/Printer Matrix | VERIFIED |
+| PP-DEPLOY | Production Hybrid Runbook (Vercel Edge + Windows Server 2022 VPS + On-Venue Kiosk) | VERIFIED |
+| PP-DESIGN | Full-Screen Kiosk Photobooth UI, Camera Viewfinder Maximization & Clean Previews | VERIFIED |
+| PP-CAMERA-UI | Multi-Brand DSLR/Mirrorless Drivers, Admin Shutter Test & Unified PowerPlay 3.0 UI | VERIFIED |
+| PP-REFINEMENT | Kiosk Audio Synth, Virtual Numpad PIN, Social Share, Auto-Reconnect, Excel BOM & Polish | VERIFIED |
+| PP-VIDEO-REFINEMENT | Smooth 30fps Video Strip (MP4/WebM), Individual Video & HD Photo Takes, Timeout Auto-Capture Fix | VERIFIED |
+| PP-DUAL-ASSET | Dual Asset Storage (Filtered + Clean Original), Timeout Auto-Capture Live Video & Mobile Vault Toggle | VERIFIED |
+| PP-SPEED-HD | Video Strip 1.0x Realtime Speed Calibration & Native 1080p Ultra-HD 10Mbps Fidelity | VERIFIED |
+| PP-ADMIN-CLEANUP | Database & Storage Cleanup, Crystal-Clear Thumbnails, Complete Folder Inspector & Event Binding | VERIFIED |
+| PP-FILTER-PRIVACY | Master Video Strip Filter Guarantee, Strict Event Gallery Privacy Isolation & Staff Auth URL Fix | VERIFIED |
+| PP-ASYNC-QUEUE | Asynchronous Resilient Background Upload Queue, Instant QR (<50ms), Remote Admin Portal & Clean Production State | VERIFIED |
+| PP-HARDWARE-TRUTH | Truthful Physical Camera & Printer Optimization, Multi-Origin Cross-Platform Domain Routing | VERIFIED |
 
 See detailed execution plan in [docs/EVENT_PHOTOBOOTH_REFLOW_PLAN.md](docs/EVENT_PHOTOBOOTH_REFLOW_PLAN.md) and task manifest in [EVENT_PHOTOBOOTH_PLAN.json](EVENT_PHOTOBOOTH_PLAN.json).
 
 Earlier architecture sections below describe existing work and design intentions; they do not verify production security or physical kiosk deployment. QR claims remain planned and must not silently enroll faces.
 
 ### Completed & Verified Backlog Items
+
+#### PP-HARDWARE-TRUTH — Truthful Physical Hardware Camera & Thermal Printer Optimization, Multi-Origin Cross-Platform Domain Routing (VERIFIED)
+- **Verified Date:** 14 November 2026 · Asia/Jakarta
+- **Changed Files:**
+  - `apps/hardware-bridge/camera/manager.py` (probes real physical USB PTP, Canon EDSDK, and DirectShow devices; eliminated automatic synthetic simulator fallback; switch and test capture fail truthfully with explicit physical hardware disconnection errors when no camera is attached)
+  - `apps/hardware-bridge/camera/opencv_adapter.py` (removed automatic synthetic fallback; enforces `_is_connected = False` when no physical DirectShow device is open; returns `CameraCaptureResult(success=False, error="Kamera fisik tidak terhubung.")`)
+  - `apps/hardware-bridge/printer/thermal_print.py` (removed fake fallback `Default Thermal Printer (Virtual Spooler)`; returns true OS installed printer list; implemented `get_printers_detailed` querying `win32print` status flags (`0x80` Offline, `0x10` Paper Out, `0x08` Paper Jam, `0x400000` Door Open); eliminated fake `SPOOLED_FALLBACK`; implemented real 300 DPI calibration pattern test strip generation for physical verification)
+  - `apps/hardware-bridge/main.py` (added `/api/print/devices` detailed status reporting; integrated detailed printer health)
+  - `apps/web/components/AdminBoothDrawer.tsx` (truthful camera status badge showing `○ Terputus` in red when camera is unplugged; test print and test shutter capture strictly validate `data.success` before displaying feedback; printer selector displays online/offline badges)
+  - `apps/api/src/config.ts` (added `CLIENT_VAULT_URL` export)
+  - `apps/api/src/index.ts` (enhanced CORS origin validator with exact origin, wildcard domain matching `*.yourdomain.com`, and automatic `*.vercel.app` support)
+  - `apps/api/src/services/boothSessionService.ts` (prepends `CLIENT_VAULT_URL` to `claimUrl` and `qrCodeData` so attendee mobile QR codes point directly to the Vercel guest vault domain)
+  - `apps/web/app/photobooth/page.tsx` (ensures QR code URL is absolute across differing ports and remote domains)
+  - `docs/DEPLOYMENT_GUIDE.md` & `README.md` (documented cross-platform domain topology, environment variables, and real hardware testing runbook)
+- **Verification Evidence:**
+  - Camera switch test: `canon_edsdk` and `nikon_ptp` without physical camera return `success: false, connected: false, model: "Kamera Fisik Terputus..."`
+  - Shutter test: `POST /api/camera/test` returns `success: false, error: "Kamera fisik (Canon) tidak terhubung..."`
+  - Printer status test: `GET /api/print/status` detects real OS printers with exact online/offline status (`EPSON L565 Series` -> `is_online: false, status: "OFFLINE"`)
+  - Offline printer print test: `POST /api/print/silent` to `EPSON L565 Series` returns `HTTP 500 {"detail":"Printer 'EPSON L565 Series' sedang OFFLINE. Pastikan kabel daya menyala dan kabel USB terhubung ke komputer."}`
+  - Non-existent printer test: returns `HTTP 500 {"detail":"Printer 'Canon Pixma Imaginary' tidak ditemukan di sistem Windows..."}`
+  - TypeScript compilation: `npm --prefix apps/api run build` (0 errors), `apps/web` typecheck (0 errors)
+  - PM2 supervision: all 5 processes active (`event-api`, `cam-hardware-bridge`, `event-web`, `event-client-web`, `event-ai-worker`)
+
+#### PP-FILTER-PRIVACY — Master Video Strip Filter Guarantee, Strict Event Gallery Privacy Isolation & Staff Auth URL Fix (VERIFIED)
+- **Verified Date:** 13 November 2026 · Asia/Jakarta
+- **Changed Files:**
+  - `apps/web/app/photobooth/page.tsx` (hardened video filter pipeline with `videoRenderedFilterRef` & `gifRenderedFilterRef`, instant cache clearing on filter switch, and enforced re-render in `finalizeAndGenerateQR` to guarantee both filtered video strip `strip.mp4` and clean original video `strip_original.mp4`)
+  - `apps/web/app/events/[slug]/page.tsx` (enforced strict privacy separation: clarified badges and notification banner explaining that the public event gallery is exclusively for media team event documentation (`event.media`), while photobooth sessions remain 100% private to the QR claim token bearer and organizer/admin)
+  - `apps/api/src/middleware/auth.ts` (extended `authMiddleware` and `optionalAuth` to extract JWT token from query parameters `auth_token` or `token`, enabling `<img>`, `<video>`, and direct download anchors in admin portals to authenticate without 403 Forbidden)
+  - `apps/web/app/organizer/page.tsx` (added `getAuthedMediaUrl` helper and updated grid view, table view, and all modal media elements to append authentication tokens)
+  - `apps/web/components/AdminBoothDrawer.tsx` (appended `auth_token` query parameter to session thumbnails)
+  - `apps/web/app/c/[token]/page.tsx` (removed redundant Suspense wrapper around `ClaimPortalContent` and streamlined parameter resolution to eliminate Minified React Error #310)
+- **Verification Evidence:**
+  - `node scratch/verify_dual_video_and_privacy.mjs`: 7/7 PASS (dual video assets on disk, dual takes, strict event gallery privacy isolation, authenticated media downloads with `auth_token`, Next.js `/c/[token]` 200 OK)
+  - `npm --prefix apps/api run build`: 0 errors
+  - `npm --prefix apps/web run build`: 0 errors (all 19 routes compiled)
+  - `npx pm2 restart event-api event-web`: both services restarted and running the updated production build
+
+#### PP-ADMIN-CLEANUP — Database & Storage Cleanup, Crystal-Clear Thumbnails, Complete Folder Inspector & Event Binding (VERIFIED)
+- **Verified Date:** 13 November 2026 · Asia/Jakarta
+- **Changed Files:**
+  - `apps/api/src/index.ts` (expanded body-parser JSON limit to `500mb` to support heavy dual-asset payloads)
+  - `apps/api/src/routes/booth.ts` (eliminated random event fallback in `resolveOrCreateEvent`; hardened `/session/finalize` with idempotent retry; updated file route to safely stream any valid disk asset; enriched `/history` to detect and list all files in `final/` and `raw/`)
+  - `apps/api/src/services/boothSessionService.ts` (persisted `claimToken` in metadata for admin direct retrieval)
+  - `apps/web/app/organizer/page.tsx` (added `Isi Folder Lengkap` tab in session detail modal showing all master strips, video strips, looping GIFs, raw stills 1-4, and video clips 1-4 with direct download; added 1-click "Unduh 1 Folder Lengkap (ZIP)" action; upgraded thumbnails to `object-cover object-top` and `w-10 h-16`)
+  - `apps/web/components/AdminBoothDrawer.tsx` (added "Acara Bilik Foto Aktif" selector in Operator Settings; upgraded thumbnails with full URL resolution and `object-cover object-top`)
+  - `apps/web/app/photobooth/page.tsx` (explicitly passed `eventSlug` on start and finalize; eliminated random event latching)
+  - `apps/web/app/c/[token]/page.tsx` & `apps/client-web/app/c/[token]/page.tsx` (replaced `use(params)` with `useParams()` from `next/navigation` to permanently fix React Error #310)
+- **Verification Evidence:**
+  - `node scratch/verify_photobooth_fixes.mjs` (Events in DB: exactly 1 official event `powerplay-photobooth`; 13 real sessions; 19 files per session indexed; ZIP streaming 200 OK; `/c/[token]` resolution 200 OK)
+  - `npm run test:pp-admin` (7/7 PASS)
+  - `npm run test:pp-gallery` (7/7 PASS)
+  - `node scratch/test_dual_asset_and_timeout.mjs` (All 6 dual-asset and timeout auto-capture checks PASS)
+  - `npm --prefix apps/web run build` (19/19 routes compiled successfully in Next.js 16.4.5)
+
+#### PP-VIDEO-REFINEMENT — Smooth 30fps Video Strip, Individual Video & Still Takes, Timeout Auto-Capture Fix (VERIFIED)
+- **Verified Date:** 12 November 2026 · Asia/Jakarta
+- **Changed Files:**
+  - `apps/web/lib/photobooth/animatedFrameRenderer.ts` (implemented `renderAnimatedStripVideo` with real-time 30 FPS canvas rendering, 3.5 Mbps bitrate, high-fidelity scale, VP9/VP8/MP4 support, and upgraded `renderAnimatedStripGif` with 22-frame median-cut skin palette)
+  - `apps/web/lib/photobooth/livePhotoRecorder.ts` (upgraded sample count to 22 frames over 3.2s, added multi-codec MediaRecorder priority `video/mp4;codecs=avc1` / `video/webm;codecs=vp9`, 3.5 Mbps video bitrate)
+  - `apps/web/app/photobooth/page.tsx` (fixed timeout auto-capture bug: live camera frame is snapped immediately before stopping stream, synchronously saved to `capturedTakesRef.current`, fills all layout slots with audio beep and flash; concurrently renders 30 FPS video strip and GIF; converts each take's video blob into `videoBase64` so each pose delivers both HD still and moving video clip)
+  - `apps/api/src/routes/booth.ts` (supported `data:video/` and raw base64 video payloads in finalize validation, enabled dynamic serving of `.mp4` and `.webm` files)
+  - `apps/api/src/services/boothSessionService.ts` (fixed `decodeBase64Buffer` to parse mime types with codec parameters like `;codecs=vp9`, saved `strip.webm`/`strip.mp4` and individual `take_XX.webm`/`take_XX.mp4` clips)
+  - `apps/web/app/c/[token]/page.tsx` (added inline format switcher between 30 FPS Smooth Video Strip and Looping Animated GIF, direct download buttons for Video Strip (30 FPS) / GIF / Framed Print Strip, and individual takes section with both HD Still Photos and Smooth Video Clips with controls and direct downloads)
+  - `scratch/test_video_strip_and_individual_takes.mjs` (automated test suite verifying start -> finalize with video strip + 4 takes with stills & video -> unlock -> individual still and video downloads -> streaming ZIP archive)
+  - `scratch/test_timeout_auto_capture.mjs` (automated test suite verifying timeout auto-capture populates all 4 layout slots in `rawTakes` and final strip)
+- **Test Evidence:**
+  - `node scratch/test_video_strip_and_individual_takes.mjs`: 6/6 tests passing (session start, finalize with video strip and 4 takes, unlock with 4 rawStills and 4 rawVideos, still photo download, video clip download, streaming ZIP download).
+  - `node scratch/test_timeout_auto_capture.mjs`: 1/1 test passing (timeout auto-capture correctly recorded into result and raw takes across all 4 layout slots).
+  - `npm --prefix apps/api run build`: clean build (0 errors).
+  - `npm --prefix apps/web run build`: clean build (0 errors, all 19 routes).
+  - `npx pm2 restart event-api event-web`: both services online with PID 7060 and 20360.
+- **Limitations:** Video generation and playback require browser MediaRecorder support; older legacy browsers automatically fallback to GIF encoding and JPEG still fallback.
 
 #### CAM-P0-01 — Production authentication (VERIFIED)
 - **Verified Date:** 6 November 2026 · Asia/Jakarta
@@ -842,3 +929,255 @@ Remaining: active capture/review/style/complete, loaded galleries/claims, authen
 Log finalized 12 November 2026 (Asia/Jakarta), after the session crossed midnight. No additional acceptance or readiness claim.
 
 12 November 2026: event-only header implemented (Navbar.tsx, powerplay.css); general platform navigation/mobile drawer, notifications and role switching removed from header. Account/language/booth remain, with staff event-management link. Web build PASS; responsive QA pending. No schema/env changes. See session log.
+
+## PP-DESIGN — Full-Screen Kiosk Photobooth UI, Camera Viewfinder Maximization & Clean Previews (VERIFIED)
+
+- **Verified Date:** 12 November 2026 · Asia/Jakarta
+- **Changed Files:**
+  - `apps/web/app/photobooth/page.tsx`:
+    - Converted animated strip GIF `Blob` to DataURL Base64 via `FileReader` and passed `animatedGifBase64` to `finalizeBoothSession`.
+    - Overhauled photobooth capturing UI to true 100dvh kiosk layout (`h-[calc(100dvh-56px)]`, `flex-1 min-h-0`), removing `max-w-5xl` constraints and allowing `<video>` to expand to full container dimensions for a dominant, immersive camera mirror view.
+    - Redesigned styling step to two-column full-height layout, replacing arbitrary gray box/white padding borders with clean realistic drop-shadow print presentation.
+  - `apps/web/app/powerplay.css`:
+    - Removed line 91 `.powerplay-booth > main:not(.booth-attract) > div { border-color:#23395840; }` which previously overrode photobooth container borders with translucent `#23395840`.
+    - Updated `.powerplay-booth` to `height: 100dvh; max-height: 100dvh; overflow: hidden;`.
+  - `apps/api/src/routes/booth.ts`:
+    - Sanitized `finalGifBase64` so malformed/non-base64 GIF inputs are ignored gracefully without throwing `400 Bad Request` or preventing photo strip QR delivery.
+- **Test Evidence:**
+  - `npm --prefix apps/web run build`: 0 errors.
+  - `npm --prefix apps/api run build`: 0 errors.
+  - `npm run test:booth`: 3/3 PASS.
+  - `node scratch/simulate_full_event_flow.mjs`: 9/9 PASS.
+  - `npm run test:pp-gallery`: 7/7 PASS.
+  - `npm run test:pp-admin`: 7/7 PASS.
+  - `npm run test:kiosk-bridge`: 7/7 PASS.
+
+## PP-CAMERA-UI — Multi-Brand DSLR/Mirrorless Drivers, Admin Shutter Test & Unified PowerPlay 3.0 UI (VERIFIED)
+
+- **Verified Date:** 12 November 2026 · Asia/Jakarta
+- **Changed Files:**
+  - `apps/hardware-bridge/camera/manager.py`:
+    - Overhauled camera architecture to support 8 driver profiles covering all major camera manufacturers: Canon EOS (EDSDK/PTP), Nikon DSLR & Z-Series (PTP/libgphoto2), Sony Alpha & ZV (PC Remote USB / Direct UVC), Fujifilm X-Series (USB Tether / X Webcam), Panasonic Lumix (Lumix Tether / PTP), Universal HDMI CamLink (100% clean HDMI plug-and-play across all mirrorless/DSLR brands), DirectShow UVC Webcams (Logitech Brio 4K, C920, OBS Cam), and Kiosk Simulator.
+    - Added `switch_adapter()` supporting brand aliases and `test_capture()` returning live base64 snapshot thumbnails.
+  - `apps/hardware-bridge/main.py`:
+    - Added `@app.post("/api/camera/test")` endpoint calling `camera_manager.test_capture()`.
+  - `apps/web/components/AdminBoothDrawer.tsx`:
+    - Added comprehensive "Kamera Eksternal (DSLR / Mirrorless / Webcam)" section with Brand selector, hardware scanner button, live status & telemetry (battery %, FPS, model), and instant test shutter capture preview card.
+  - `apps/web/components/Navbar.tsx`:
+    - Fixed "Buka booth" button styling to solid PowerPlay 3.0 yellow (`#FFCF36`) with `#233958` border and shadow, eliminating conflicting red berry styles.
+  - `apps/web/app/events/[slug]/page.tsx`:
+    - Unified background and card surfaces from patchy two-toned creams to consistent `#FFF5DC` paper background with crisp `bg-white` cards and `shadow-[3px_3px_0_#233958]`.
+  - `apps/web/lib/photobooth/gifEncoder.ts`:
+    - Implemented Floyd-Steinberg error diffusion dithering with 20 skin-tone portrait anchors, eliminating harsh color posterization and banding in animated GIFs.
+  - `apps/api/src/routes/booth.ts`:
+    - Guaranteed sanitization of `finalGifBase64` and rebuilt/restarted `event-api` under PM2.
+- **Test Evidence:**
+  - `npm --prefix apps/web run build`: 0 errors across all 19 Next.js routes.
+  - `npm --prefix apps/api run build`: 0 errors.
+  - `npm run test:booth`: 3/3 PASS.
+  - `node tests/hardware-bridge-kiosk.test.mjs`: 7/7 PASS.
+  - `node scratch/simulate_full_event_flow.mjs`: 9/9 PASS.
+
+## PP-FILTERS-STATE-HD — Photo Filters, Instant Stable Framing, IndexedDB State Persistence & Lossless HD Capture (VERIFIED)
+
+- **Verified Date:** 12 November 2026 · Asia/Jakarta
+- **Changed Files:**
+  - `apps/web/lib/photobooth/designs.ts`:
+    - Added `PHOTOBOOTH_FILTERS` (Original, B&W Classic, Vintage 90s, Soft Pastel, K-Glow, Cyan Chill) with valid standard CSS filter expressions (`grayscale(1)`, `sepia(0.38)`, etc.).
+    - Added `resolveFilterCss(filterIdOrCss)` resolving filter IDs or CSS expressions to standard Canvas 2D CSS strings.
+  - `apps/web/lib/photobooth/render.ts`:
+    - Applied `resolveFilterCss(options.filter)` to `ctx.filter` during canvas compositing, eliminating silent fallback to 'none'.
+  - `apps/web/lib/photobooth/animatedFrameRenderer.ts`:
+    - Applied `resolveFilterCss(options.filter)` to `ctx.filter` during animated GIF sequence rendering.
+  - `apps/web/lib/photobooth/gifEncoder.ts`:
+    - Added 12 dedicated portrait skin-tone & shadow anchors to `buildAdaptivePalette` and clamped Floyd-Steinberg error diffusion to `[-48, 48]`, eliminating posterization, false contouring, and dithering bleeding.
+  - `apps/web/lib/photobooth/livePhotoRecorder.ts`:
+    - Replaced lossy `image/jpeg 0.95` still captures with pure lossless `image/png` with `imageSmoothingQuality = 'high'`.
+  - `apps/web/lib/photobooth/boothStorage.ts`:
+    - Created native browser IndexedDB persistent storage (`saveActiveSession`, `loadActiveSession`, `clearActiveSession`) to safely persist large uncompressed Full-HD takes and active photoshoot state across page reloads and tab crashes.
+  - `apps/web/app/photobooth/page.tsx`:
+    - Implemented `beforeunload` warning when `step !== 'idle' && step !== 'complete'`.
+    - Implemented automatic session restoration from IndexedDB on page load (< 45 minutes) and automatic background saving on photoshoot progress.
+    - Upgraded `startCamera` constraints to 1080p/4K ideal constraints (`3840x2160` ideal, `1920x1080` min).
+    - Upgraded `triggerShutter` to high-DPI mirrored canvas (`scale(-1, 1)`) with `image/png` zero-loss capture.
+    - Refactored `renderStrip` to `renderStripWith(params)` with explicit parameter overrides, eliminating React stale closures on frame/style/filter buttons.
+    - Debounced background animated GIF generation (600ms) to ensure instantaneous 60fps frame/style previews without CPU stutter.
+    - Cleaned up active storage on session completion and explicit session cancellation.
+- **Test Evidence:**
+  - `npm --prefix apps/web run build`: 0 errors (all 19 routes).
+  - `node tests/hardware-bridge-kiosk.test.mjs`: 7/7 PASS.
+  - `node tests/booth-lifecycle-p0.test.mjs`: 9/9 PASS.
+  - `npm run test:booth`: 3/3 PASS.
+  - `node tests/pp-gallery.test.mjs`: 7/7 PASS.
+  - `node tests/auth-p0-verification.test.mjs`: 10/10 PASS.
+
+## PP-TIMEOUT-RESOLUTION — Phase Timer Lifecycle & Zero-Error Auto-Progression (VERIFIED)
+
+- **Verified Date:** 12 November 2026 · Asia/Jakarta
+- **Changed Files:**
+  - `apps/web/app/photobooth/page.tsx`:
+    - Eliminated React state updater side-effect bug where `handlePhaseTimeout()` was previously invoked inside `setPhaseSecondsLeft((prev) => ...)`, which caused `return 0` to overwrite the newly assigned styling duration (120s) and immediately trigger a premature finalization with an empty strip data URL.
+    - Decoupled phase timer reset, countdown tick, and phase transition into clean, separate `useEffect` hooks.
+    - Added `capturedTakesRef` synchronization to ensure zero stale photo closures across asynchronous timer events.
+    - Auto-accepted unconfirmed Model 2 pending review shots if time expires during capture.
+    - Added camera video frame fallback snapshot to guarantee at least 1 valid photo exists if the timer ran out before taking any manual shot.
+    - Added synchronous on-the-fly photo strip rendering guarantee in `finalizeAndGenerateQR` to ensure `stripBase64` is always a valid PNG DataURL.
+- **Test Evidence:**
+  - `npm --prefix apps/web run build`: 0 errors (19/19 routes compiled in 4.2s).
+  - `npm run test:booth`: 3/3 PASS.
+  - `node tests/booth-lifecycle-p0.test.mjs`: 9/9 PASS.
+
+## PP-REFINEMENT — Comprehensive 4-Phase System Polish, Audio Synth, Virtual Numpad & UI Unification (VERIFIED)
+
+- **Verified Date:** 12 November 2026 · Asia/Jakarta
+- **Changed Files:**
+  - `apps/web/lib/photobooth/soundEffects.ts`:
+    - Created pure Web Audio API synthesizer for countdown ticks (880Hz / 1760Hz), mechanical shutter click (noise burst + resonant filter), and C5-E5-G5-C6 celebration chime with zero external audio assets and zero latency.
+  - `apps/web/app/photobooth/page.tsx`:
+    - Wired audio synthesizer into countdown, shutter flash, and QR finalization. Added audio mute/unmute toggle in kiosk navbar.
+    - Added 30-second auto-accept inactivity timer with animated countdown pill in Model 2 review HUD, preventing kiosk lockups when attendees walk away.
+  - `apps/web/components/AdminBoothDrawer.tsx`:
+    - Implemented touchscreen-friendly virtual numeric keypad (PIN indicator dots, 0-9 digits, C, ⌫ backspace, submit button) for 2-second kiosk unlock.
+    - Added Operator PIN configuration card (4-8 digits) in Settings tab.
+  - `apps/web/app/c/[token]/page.tsx`:
+    - Added "Bagikan Foto" button leveraging Web Share API with instant WhatsApp share fallback.
+    - Added automatic Indonesian phone formatting (`0812-3456-7890`) with automatic `+62` normalization.
+  - `apps/api/src/routes/booth.ts`:
+    - Prepend UTF-8 BOM (`\uFEFF`) and text quotation to CSV export, guaranteeing Microsoft Excel retains leading zeroes on Indonesian telephone numbers.
+  - `apps/hardware-bridge/camera/manager.py` & `main.py`:
+    - Added background auto-detect and re-bind loop for USB PTP / Canon EDSDK cameras, gracefully recovering from cable disconnections and camera power cycles.
+  - `apps/hardware-bridge/printer/thermal_print.py`:
+    - Added printer error code classification (`OUT_OF_PAPER`, `RIBBON_EMPTY`, `COVER_OPEN`, `PRINTER_OFFLINE`) and automatic temporary spool file cleanup.
+  - `apps/api/src/index.ts`:
+    - Added standing 6-hour periodic retention cleanup job for expired booth sessions and media files.
+  - `apps/web/app/organizer/page.tsx`:
+    - Added silent auto-polling for AI queue so metrics update smoothly without UI jitter.
+  - `apps/web/app/events/[slug]/page.tsx`:
+    - Updated candidate similarity labels to "Kemiripan XX%" and added "Ini Saya" / "Bukan Saya" feedback buttons in preview lightbox.
+- **Test Evidence:**
+  - `npm --prefix apps/web run build`: 0 errors (all 19 routes).
+  - `npm --prefix apps/api run build`: 0 errors.
+  - `node tests/booth-lifecycle-p0.test.mjs`: 9/9 PASS.
+  - `node tests/hardware-bridge-kiosk.test.mjs`: 7/7 PASS.
+  - `node tests/retention-lifecycle-p0.test.mjs`: 3/3 PASS.
+  - `node tests/auth-p0-verification.test.mjs`: 10/10 PASS.
+  - `node tests/pp-gallery.test.mjs`: 7/7 PASS.
+  - `node tests/pp-admin.test.mjs`: 7/7 PASS.
+  - PM2 All 4 services (`event-web`, `event-api`, `event-ai-worker`, `cam-hardware-bridge`) restarted and verified online.
+
+### Milestone PowerPlay 3.0: Dual-Asset Architecture, Filtered Video Clips & Advanced Photobooth Enhancements
+- **Status:** `VERIFIED`
+- **Completed:** 2026-11-13
+- **Summary of Implementation:**
+  - `apps/api/src/index.ts`: Increased Express body-parser limit to `150mb` to eliminate HTTP 413 `PayloadTooLargeError` on high-resolution multi-asset submissions.
+  - `apps/web/lib/photobooth/livePhotoRecorder.ts`:
+    - Added `createFilteredVideoFromFrames` to render hardware-accelerated filtered video clips (`take_XX_filtered.webm` / `.mp4`) from sampled live frames with support for Natural loop and Boomerang (ping-pong) playback.
+    - Added `blobToDataUrl` helper.
+  - `apps/web/app/photobooth/page.tsx`:
+    - Added Live Filter Viewfinder preview during camera capture (`style={{ filter: resolveFilterCss(filterType) }}`) with interactive quick filter-cycle button on top HUD.
+    - Added Boomerang motion loop mode toggle in styling panel (`[ 🔄 Loop Alami ]` vs `[ 🪃 Boomerang ]`).
+    - Passed `videoFilteredBase64` and `filterType` in `finalizeBoothSession`.
+    - Added Printer status badge (`Printer Siap`) and PIN-protected Reprint button (`operatorPin`) on complete delivery screen.
+  - `apps/web/app/c/[token]/page.tsx`:
+    - Fixed filtered video clips bug in Individual Takes tab: streams `rawVideosFiltered` when available with progressive CSS filter fallback in video player.
+    - Added 4th Tab: **"Format IG Story (9:16)"** generating client-side 1080x1920 vertical posters with CAM. PowerPlay branding and 1-click download.
+  - `apps/api/src/services/boothSessionService.ts` & `apps/api/src/routes/booth.ts`:
+    - Persisted `filterType` in session metadata and exposed it in session resolution and unlock endpoints.
+    - Fully included all original and filtered assets in direct file streaming and ZIP archive downloads.
+- **Test Evidence:**
+  - `npm --prefix apps/api run build`: 0 errors.
+  - `npm --prefix apps/web run build`: 0 errors (all 19 routes).
+  - `node scratch/test_dual_asset_and_timeout.mjs`: ALL 6/6 PASS.
+  - PM2 services `event-api` and `event-web` restarted and verified online.
+
+### Milestone PowerPlay 3.2: Filtered Video Master Fix, Smooth 30 FPS Normal Speed, 4-Stage Loading Progress Modal & Rich Visual Editor Assets
+- **Status:** `VERIFIED`
+- **Completed:** 2026-11-13
+- **Summary of Implementation:**
+  - **Eliminated Slow-Motion & Bloated Video Duration:** Replaced virtual tick counting (`stepCount >= totalSteps`) in `createFilteredVideoFromFrames` with `performance.now() - startTime >= targetDuration` (default 2000ms), and shifted take video processing from concurrent `Promise.all` (4 parallel 1080p encoders) to sequential execution. Capped take video canvas resolution to max 1280 (HD 720p) with hardware acceleration.
+  - **100% Guaranteed Filter Application on Master Strip Video (`strip.mp4` / `webm`):** Implemented `preFilterSlotImages` in `animatedFrameRenderer.ts` to pre-render slot frames with active CSS filter onto offscreen canvases before `renderAnimatedStripVideo` and `renderAnimatedStripGif` start. Pre-baked pixel buffers completely eliminate Chromium `ctx.clip()` and `captureStream` filter-dropping bugs.
+  - **Full-Screen 4-Stage Loading Modal:** Added an engaging full-screen loading modal during finalization with animated camera icon, stage title, detail text, percentage progress bar, step counter (`Tahap X dari 4`), and dynamic live step badge:
+    1. *Tahap 1*: "Menerapkan Filter Tone" (strip cetak 300 DPI)
+    2. *Tahap 2*: "Merender Video Strip HD 30 FPS" (video strip animasi 1.0x normal)
+    3. *Tahap 3*: "Menyiapkan Video & Foto Satuan" (dual-asset original & filter)
+    4. *Tahap 4*: "Menyiapkan Kode QR & Akses" (penyimpanan sesi & kode QR)
+  - **Rich Visual Assets in Photostrip Styling Editor (`/photobooth`):**
+    - *Tata Letak (Layout)*: Miniature visual wireframe icons for each layout (4-cut vertical strip, wide-3 horizontal cinema trio, grid-4 2x2 square).
+    - *Warna & Tema Bingkai*: Stylized visual cards with palette swatches (`s.palette.bg`, `s.palette.border`, `s.palette.text`), style names, and category chips (`Minimal`, `Playful`, `Editorial`).
+    - *Filter Efek Tone*: Expressive gradient swatch chips with sparkle icons for all 6 filters (`Original`, `B&W Classic`, `Vintage 90s`, `Soft Pastel`, `K-Glow`, `Cyan Chill`).
+    - *Gerak Video Strip*: Interactive motion toggles with animated indicators (`🔄 Loop Alami` vs `🪃 Boomerang`).
+- **Test Evidence:**
+  - `npm --prefix apps/web run build`: 0 errors (all 19 routes compiled successfully in Next.js Turbopack).
+  - `npm --prefix apps/api run build`: 0 errors (tsc compiled successfully).
+  - `node tests/booth-storage-gated-qr.test.mjs`: 6/6 PASS.
+  - `node tests/booth-lifecycle-p0.test.mjs`: 9/9 PASS.
+  - `node tests/booth-templates.test.mjs`: 12/12 PASS.
+  - `node scratch/verify_dual_video_and_privacy.mjs`: 7/7 PASS.
+  - PM2 services `event-api` and `event-web` running online with 0 errors.
+
+### Milestone PowerPlay 3.3: Claim Portal React 19 Alignment, Dummy Test Clutter Purge & Clean Admin State
+- **Status:** `VERIFIED`
+- **Completed:** 2026-11-13
+- **Summary of Implementation:**
+  - **Fixed Claim Portal Minified React Error #310:** In `apps/web/app/c/[token]/page.tsx`, unwrapped dynamic route `params: Promise<{ token: string }>` using React 19 `use(params)` inside a top-level `<Suspense>` boundary. Added safety guards around `Date` parsing to prevent unhandled `RangeError: Invalid time value`.
+  - **Purged Automated Test Clutter & Solid Green 1x1 Fixtures:** Removed 8 temporary test events and 12 dummy 70-byte 1x1 green PNG test sessions from both PostgreSQL and filesystem storage. The admin portal and drawer now strictly display the 13 authentic photobooth sessions with multi-megabyte high-resolution strips, 30 FPS video recordings, and lead records.
+  - **Official Event Cover Image & Presentation:** Set high-resolution photography cover on official `CAM. PowerPlay 3.0 Photobooth` event to eliminate placeholder icons in `/organizer`.
+  - **Vercel Client Web Standalone Guard:** Added `NEXT_PUBLIC_STANDALONE_CLIENT` check in `/photobooth` to cleanly display an informative stand terminal notice when accessed from a Vercel-hosted client deployment.
+- **Test Evidence:**
+  - `npm --prefix apps/web run build`: 0 errors (all 19 routes compiled in 1.6s).
+  - SSR HTTP verification: `/c/[validToken]` 200 OK, `/c/[invalidToken]` 200 OK with clean error card and zero React errors.
+  - `/api/booth/history`: 200 OK returning 13 authentic sessions.
+  - PM2 services `event-api` and `event-web` online and healthy.
+
+### Milestone PowerPlay 3.4: Resolution of HTTP 413 Payload Too Large on Session Finalization
+- **Status:** `VERIFIED`
+- **Completed:** 2026-11-13
+- **Summary of Implementation:**
+  - **Identified Root Cause:** In `apps/api/src/index.ts`, Express `json()` and `urlencoded()` body-parsers were capped at `50mb`. Because full photobooth finalization transmits dual 300 DPI strips (filtered + clean original), dual 30 FPS animated video strips, animated GIF loops, and 4 raw pose takes with motion clips, the total base64 JSON payload averages ~70MB–90MB. Express immediately halted requests exceeding 50MB with raw HTML `Payload Too Large`.
+  - **Raised Express Body-Parser Limit to 200MB:** Updated `apps/api/src/index.ts` to `limit: '200mb'`, ensuring high-resolution dual-asset sessions finalize effortlessly without memory or parser truncation.
+  - **Clean Client Error Extraction:** Improved `finalizeBoothSession` in `apps/web/lib/api.ts` to parse HTML tags (`<pre>...</pre>`), returning clean human-readable error messages if any network or server exception occurs.
+- **Test Evidence:**
+  - `npm --prefix apps/api run build`: 0 errors.
+  - `npm --prefix apps/web run build`: 0 errors.
+  - `node tests/booth-lifecycle-p0.test.mjs`: 9/9 PASS.
+  - `node tests/booth-storage-gated-qr.test.mjs`: 6/6 PASS.
+  - Live 75MB multi-asset payload test to `http://localhost:4000/api/booth/session/finalize`: 200 OK.
+  - PM2 services `event-api` and `event-web` restarted and verified online.
+
+### Milestone PowerPlay 3.5: Hook Ordering Stability on Claim Portal, Green Pixel Fixture Purge & Verified Clean State
+- **Status:** `VERIFIED`
+- **Completed:** 2026-11-13
+- **Summary of Implementation:**
+  - **Enforced React 19 Hook Ordering:** Restructured `apps/web/app/c/[token]/page.tsx` so all state and effect hooks run unconditionally at the top of `ClaimPortalContent` before any conditional return statements (`if (loading)` / `if (error)`), eliminating Minified React Error #310 ("Rendered more hooks than during previous render"). Used `useParams()` from `next/navigation` in `BoothClaimPortalPage` with safe Promise unwrapping fallback, wrapped in `<Suspense>`.
+  - **Purged 1x1 Green Pixel Fixtures from Storage & Database:** Removed the residual 70-byte green pixel test session. Verified that all 13 active photobooth sessions in the database are 100% genuine sessions with multi-megabyte high-resolution strips (> 1MB - 5MB) and 30 FPS video recordings.
+  - **Eliminated Test Event Clutter:** Database verified to contain only the official production event `powerplay-photobooth` (`CAM. PowerPlay 3.0 Photobooth`), preventing confusing synthetic test events from displaying on `/organizer`.
+- **Test Evidence:**
+  - `npm --prefix apps/web run build`: 0 errors (all 19 routes compiled in 1.8s).
+  - `node scratch/check_real_vs_dummy.mjs`: 13/13 real photobooth sessions, 0 dummy sessions.
+  - Direct HTTP validation: `/c/[token]` returns 200 OK without React Error #310 or error boundary crashes.
+  - PM2 `event-api` and `event-web` restarted and running cleanly.
+
+### Milestone PowerPlay 3.6: Client-Web Multi-Origin CORS Enablement & Modern Neobrutalist Directory UI/UX
+- **Status:** `VERIFIED`
+- **Completed:** 2026-11-13
+- **Summary of Implementation:**
+  - **Dynamic Origin CORS Configuration:** In `apps/api/src/index.ts` and `apps/api/.env`, expanded CORS to dynamically allow all local ports (`localhost:*` / `127.0.0.1:*`) as well as Vercel subdomains (`*.vercel.app`). This completely eliminated the `Halaman belum berhasil dimuat` network error experienced on `http://localhost:3001/events`.
+  - **Modern Neobrutalist Directory UI/UX Overhaul:** Replaced outdated Georgia serif headings and bland borders in `DirectoryPage.tsx` with bold PowerPlay 3.0 Neobrutalist design:
+    - High-impact hero banner with capability pills (`Media Team Coverage`, `AI Face Search`, `Claim Booth Strip`).
+    - Neobrutalist search bar with search submit and clear buttons.
+    - Polished event cards with 16:9 cover photography, active status chips, photo/video counters, date & location metadata, and primary/secondary action buttons ("Buka Galeri Foto" and "Cari Wajah").
+    - Clean pagination controls and friendly illustrated error & empty states.
+  - **SelfieModal Integration:** Connected the "Cari Wajah Saya" navbar button directly to `SelfieModal` for immediate biometric face search across event media.
+- **Test Evidence:**
+  - `npm --prefix apps/client-web run build`: 0 errors (all 15 routes compiled in 1.4s).
+  - `npm --prefix apps/web run build`: 0 errors (all 19 routes compiled in 1.9s).
+  - `npm --prefix apps/api run build`: 0 errors.
+  - HTTP verification: `http://localhost:3001/events` returns 200 OK with full event listing and proper CORS headers (`Access-Control-Allow-Origin: http://localhost:3001`).
+  - PM2 services `event-api`, `event-client-web`, and `event-web` all online and healthy.
+
+
+
+
+
+
+

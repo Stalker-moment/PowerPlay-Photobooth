@@ -5,13 +5,20 @@ import { Response } from 'express';
 import { createRequire } from 'module';
 const require = createRequire(import.meta.url);
 const archiverPkg: any = require('archiver');
-import { EVENTS_STORAGE_DIR } from '../config.js';
+import { EVENTS_STORAGE_DIR, CLIENT_VAULT_URL } from '../config.js';
 import { prisma } from '../prisma.js';
+
+function buildClaimUrl(rawToken: string): string {
+  const cPath = `/c/${rawToken}`;
+  return CLIENT_VAULT_URL ? `${CLIENT_VAULT_URL}${cPath}` : cPath;
+}
 
 export interface RawTakeInput {
   index: number;
-  stillBase64?: string; // base64 or data URL
-  videoBase64?: string; // base64 or data URL
+  stillBase64?: string; // base64 or data URL (original)
+  stillFilteredBase64?: string; // base64 or data URL (filtered)
+  videoBase64?: string; // base64 or data URL (original)
+  videoFilteredBase64?: string; // base64 or data URL (filtered)
 }
 
 export interface FinalizeSessionInput {
@@ -21,9 +28,13 @@ export interface FinalizeSessionInput {
   mode?: 'MODEL_1' | 'MODEL_2';
   layout?: string;
   style?: string;
-  finalStripBase64: string; // base64 or data URL
+  filterType?: string;
+  finalStripBase64: string; // base64 or data URL (filtered)
+  originalStripBase64?: string; // base64 or data URL (original)
   finalGifBase64?: string;
+  originalGifBase64?: string;
   finalWebmBase64?: string;
+  originalWebmBase64?: string;
   rawTakes?: RawTakeInput[];
 }
 
@@ -76,10 +87,18 @@ export function decodeBase64Buffer(input: string): { buffer: Buffer; mimeType: s
   let base64Data = input;
   let mimeType = 'application/octet-stream';
 
-  const matches = input.match(/^data:([A-Za-z0-9-+/]+);base64,(.+)$/);
-  if (matches) {
-    mimeType = matches[1];
-    base64Data = matches[2];
+  const commaIdx = input.indexOf(',');
+  if (commaIdx !== -1 && input.slice(0, commaIdx).includes('base64')) {
+    const header = input.slice(0, commaIdx);
+    const mimeMatch = header.match(/^data:([^;]+)/);
+    if (mimeMatch) mimeType = mimeMatch[1];
+    base64Data = input.slice(commaIdx + 1);
+  } else {
+    const matches = input.match(/^data:([^;]+);base64,(.+)$/s);
+    if (matches) {
+      mimeType = matches[1];
+      base64Data = matches[2];
+    }
   }
 
   const buffer = Buffer.from(base64Data, 'base64');
@@ -92,50 +111,106 @@ export function decodeBase64Buffer(input: string): { buffer: Buffer; mimeType: s
 export async function saveSessionFilesToDisk(input: FinalizeSessionInput, paths: SessionPaths) {
   const savedFiles: {
     finalStrip: string;
+    originalStrip?: string;
     finalGif?: string;
+    originalGif?: string;
     finalWebm?: string;
+    originalWebm?: string;
     rawStills: string[];
+    rawStillsFiltered: string[];
     rawVideos: string[];
+    rawVideosFiltered: string[];
   } = {
     finalStrip: 'strip.png',
     rawStills: [],
+    rawStillsFiltered: [],
     rawVideos: [],
+    rawVideosFiltered: [],
   };
 
-  // 1. Save Final Still Strip (PNG)
+  // 1. Save Final Still Strip (Filtered PNG)
   const stripDecoded = decodeBase64Buffer(input.finalStripBase64);
   const stripPath = path.join(paths.finalDir, 'strip.png');
   fs.writeFileSync(stripPath, stripDecoded.buffer);
 
-  // 2. Save Final Animated GIF (if provided)
+  // 1b. Save Original Still Strip (if provided)
+  if (input.originalStripBase64) {
+    try {
+      const origDecoded = decodeBase64Buffer(input.originalStripBase64);
+      const origPath = path.join(paths.finalDir, 'strip_original.png');
+      fs.writeFileSync(origPath, origDecoded.buffer);
+      savedFiles.originalStrip = 'strip_original.png';
+    } catch (err) {
+      console.warn('Could not save strip_original.png:', err);
+    }
+  }
+
+  // 2. Save Final Animated GIF (Filtered)
   if (input.finalGifBase64) {
     try {
       const gifDecoded = decodeBase64Buffer(input.finalGifBase64);
-      const gifPath = path.join(paths.finalDir, 'strip.gif');
-      fs.writeFileSync(gifPath, gifDecoded.buffer);
-      savedFiles.finalGif = 'strip.gif';
+      if (gifDecoded.buffer.length > 0) {
+        const gifPath = path.join(paths.finalDir, 'strip.gif');
+        fs.writeFileSync(gifPath, gifDecoded.buffer);
+        savedFiles.finalGif = 'strip.gif';
+      }
     } catch (err) {
       console.warn('Could not save strip.gif:', err);
     }
   }
 
-  // 3. Save Final Animated WebM (if provided)
-  if (input.finalWebmBase64) {
+  // 2b. Save Original Animated GIF (if provided)
+  if (input.originalGifBase64) {
     try {
-      const webmDecoded = decodeBase64Buffer(input.finalWebmBase64);
-      const webmPath = path.join(paths.finalDir, 'strip.webm');
-      fs.writeFileSync(webmPath, webmDecoded.buffer);
-      savedFiles.finalWebm = 'strip.webm';
+      const gifOrigDecoded = decodeBase64Buffer(input.originalGifBase64);
+      if (gifOrigDecoded.buffer.length > 0) {
+        const gifOrigPath = path.join(paths.finalDir, 'strip_original.gif');
+        fs.writeFileSync(gifOrigPath, gifOrigDecoded.buffer);
+        savedFiles.originalGif = 'strip_original.gif';
+      }
     } catch (err) {
-      console.warn('Could not save strip.webm:', err);
+      console.warn('Could not save strip_original.gif:', err);
     }
   }
 
-  // 4. Save Raw Takes (Stills and Live Clips)
+  // 3. Save Final Animated Video (Filtered WebM / MP4)
+  if (input.finalWebmBase64) {
+    try {
+      const webmDecoded = decodeBase64Buffer(input.finalWebmBase64);
+      if (webmDecoded.buffer.length > 0) {
+        const ext = webmDecoded.mimeType.includes('mp4') ? 'mp4' : 'webm';
+        const webmFilename = `strip.${ext}`;
+        const webmPath = path.join(paths.finalDir, webmFilename);
+        fs.writeFileSync(webmPath, webmDecoded.buffer);
+        savedFiles.finalWebm = webmFilename;
+      }
+    } catch (err) {
+      console.warn('Could not save strip video:', err);
+    }
+  }
+
+  // 3b. Save Original Animated Video (if provided)
+  if (input.originalWebmBase64) {
+    try {
+      const origWebmDecoded = decodeBase64Buffer(input.originalWebmBase64);
+      if (origWebmDecoded.buffer.length > 0) {
+        const ext = origWebmDecoded.mimeType.includes('mp4') ? 'mp4' : 'webm';
+        const origFilename = `strip_original.${ext}`;
+        const origPath = path.join(paths.finalDir, origFilename);
+        fs.writeFileSync(origPath, origWebmDecoded.buffer);
+        savedFiles.originalWebm = origFilename;
+      }
+    } catch (err) {
+      console.warn('Could not save strip_original video:', err);
+    }
+  }
+
+  // 4. Save Raw Takes (Original and Filtered)
   if (Array.isArray(input.rawTakes)) {
     for (const take of input.rawTakes) {
       const numStr = String(take.index + 1).padStart(2, '0');
 
+      // Original Still
       if (take.stillBase64) {
         try {
           const decoded = decodeBase64Buffer(take.stillBase64);
@@ -149,16 +224,49 @@ export async function saveSessionFilesToDisk(input: FinalizeSessionInput, paths:
         }
       }
 
+      // Filtered Still
+      if (take.stillFilteredBase64) {
+        try {
+          const decoded = decodeBase64Buffer(take.stillFilteredBase64);
+          const ext = decoded.mimeType.includes('png') ? 'png' : 'jpg';
+          const filename = `take_${numStr}_filtered.${ext}`;
+          const filePath = path.join(paths.rawDir, filename);
+          fs.writeFileSync(filePath, decoded.buffer);
+          savedFiles.rawStillsFiltered.push(filename);
+        } catch (err) {
+          console.warn(`Could not save filtered still take ${take.index}:`, err);
+        }
+      }
+
+      // Original Video
       if (take.videoBase64) {
         try {
           const decoded = decodeBase64Buffer(take.videoBase64);
-          const ext = decoded.mimeType.includes('mp4') ? 'mp4' : 'webm';
-          const filename = `take_${numStr}.${ext}`;
-          const filePath = path.join(paths.rawDir, filename);
-          fs.writeFileSync(filePath, decoded.buffer);
-          savedFiles.rawVideos.push(filename);
+          if (decoded.buffer.length > 500) {
+            const ext = decoded.mimeType.includes('mp4') ? 'mp4' : 'webm';
+            const filename = `take_${numStr}.${ext}`;
+            const filePath = path.join(paths.rawDir, filename);
+            fs.writeFileSync(filePath, decoded.buffer);
+            savedFiles.rawVideos.push(filename);
+          }
         } catch (err) {
           console.warn(`Could not save raw video take ${take.index}:`, err);
+        }
+      }
+
+      // Filtered Video
+      if (take.videoFilteredBase64) {
+        try {
+          const decoded = decodeBase64Buffer(take.videoFilteredBase64);
+          if (decoded.buffer.length > 500) {
+            const ext = decoded.mimeType.includes('mp4') ? 'mp4' : 'webm';
+            const filename = `take_${numStr}_filtered.${ext}`;
+            const filePath = path.join(paths.rawDir, filename);
+            fs.writeFileSync(filePath, decoded.buffer);
+            savedFiles.rawVideosFiltered.push(filename);
+          }
+        } catch (err) {
+          console.warn(`Could not save filtered video take ${take.index}:`, err);
         }
       }
     }
@@ -190,6 +298,7 @@ export async function createBoothSessionClaimRecord(params: {
   mode?: string;
   layout?: string;
   style?: string;
+  filterType?: string;
   files: any;
   expiresInHours?: number;
 }) {
@@ -201,10 +310,12 @@ export async function createBoothSessionClaimRecord(params: {
 
   const metadata = {
     sessionId: params.sessionId,
+    claimToken: rawToken,
     eventSlug: params.eventSlug,
     mode: params.mode || 'MODEL_1',
     layout: params.layout || '4-cut',
     style: params.style || 'signature',
+    filterType: params.filterType || 'normal',
     files: params.files,
     isUnlocked: false,
     unlockedAt: null,
@@ -230,9 +341,98 @@ export async function createBoothSessionClaimRecord(params: {
   return {
     claimId: claim.id,
     claimToken: rawToken,
-    claimUrl: `/c/${rawToken}`,
-    qrCodeData: `/c/${rawToken}`,
+    claimUrl: buildClaimUrl(rawToken),
+    qrCodeData: buildClaimUrl(rawToken),
     expiresAt: claim.expiresAt,
+  };
+}
+
+/**
+ * Fast Lightweight Claim Reservation (<50ms).
+ * Creates the database claim token and URL immediately so the kiosk
+ * can show the QR code and print without waiting for large video/image payloads.
+ */
+export async function reserveBoothSessionClaimRecord(params: {
+  eventId: string;
+  eventSlug: string;
+  sessionId: string;
+  mode?: string;
+  layout?: string;
+  style?: string;
+  filterType?: string;
+  expiresInHours?: number;
+}) {
+  // Check if already reserved or existing
+  const existing = await prisma.sessionClaim.findFirst({
+    where: {
+      metadata: {
+        path: ['sessionId'],
+        equals: params.sessionId,
+      },
+    },
+    include: {
+      event: { select: { id: true, slug: true, title: true, coverUrl: true } },
+    },
+  });
+
+  if (existing) {
+    const meta = (existing.metadata as any) || {};
+    const rawToken = meta.claimToken || existing.id;
+    return {
+      claimId: existing.id,
+      claimToken: rawToken,
+      claimUrl: buildClaimUrl(rawToken),
+      qrCodeData: buildClaimUrl(rawToken),
+      expiresAt: existing.expiresAt,
+      uploadStatus: meta.uploadStatus || (meta.files ? 'COMPLETED' : 'PENDING_MEDIA'),
+    };
+  }
+
+  const rawToken = crypto.randomBytes(24).toString('base64url');
+  const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+
+  const hours = Math.max(1, Math.min(720, params.expiresInHours || 168)); // Default 7 days retention
+  const expiresAt = new Date(Date.now() + hours * 60 * 60 * 1000);
+
+  const metadata = {
+    sessionId: params.sessionId,
+    claimToken: rawToken,
+    eventSlug: params.eventSlug,
+    mode: params.mode || 'MODEL_1',
+    layout: params.layout || '4-cut',
+    style: params.style || 'signature',
+    filterType: params.filterType || 'normal',
+    files: null,
+    uploadStatus: 'PENDING_MEDIA',
+    registeredAt: new Date().toISOString(),
+    isUnlocked: false,
+    unlockedAt: null,
+    lead: null,
+  };
+
+  const claim = await prisma.sessionClaim.create({
+    data: {
+      eventId: params.eventId,
+      tokenHash,
+      claimType: 'BEARER_VIEW',
+      status: 'ACTIVE',
+      expiresAt,
+      metadata,
+    },
+    include: {
+      event: {
+        select: { id: true, slug: true, title: true, coverUrl: true },
+      },
+    },
+  });
+
+  return {
+    claimId: claim.id,
+    claimToken: rawToken,
+    claimUrl: buildClaimUrl(rawToken),
+    qrCodeData: buildClaimUrl(rawToken),
+    expiresAt: claim.expiresAt,
+    uploadStatus: 'PENDING_MEDIA',
   };
 }
 

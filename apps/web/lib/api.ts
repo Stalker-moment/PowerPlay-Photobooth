@@ -242,6 +242,43 @@ export async function resetPassword(token: string, newPassword: string): Promise
   return data;
 }
 
+// Send email verification instructions / token
+export async function sendEmailVerification(email?: string): Promise<{ success: boolean; message: string; debugToken?: string }> {
+  const res = await fetch(`${API_BASE}/api/auth/send-verification`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...getAuthHeaders(),
+    },
+    body: JSON.stringify(email ? { email } : {}),
+  });
+  const data = await res.json().catch(() => ({ error: 'Failed to request email verification' }));
+  if (!res.ok) {
+    throw new Error(data.error || 'Failed to request email verification');
+  }
+  return data;
+}
+
+// Confirm email verification with token
+export async function verifyEmail(token: string): Promise<{ success: boolean; message: string; user?: User }> {
+  const res = await fetch(`${API_BASE}/api/auth/verify-email`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token }),
+  });
+  const data = await res.json().catch(() => ({ error: 'Failed to verify email' }));
+  if (!res.ok) {
+    throw new Error(data.error || 'Failed to verify email');
+  }
+  if (data.user) {
+    const currentToken = getAuthToken();
+    if (currentToken) {
+      setAuthSession({ user: data.user, token: currentToken });
+    }
+  }
+  return data;
+}
+
 // Logout current session
 export async function logoutUser(): Promise<void> {
   try {
@@ -342,6 +379,9 @@ export interface PersonalMediaResponse {
   items: MediaItem[];
   locked?: boolean;
   consentRevoked?: boolean;
+  code?: string;
+  error?: string;
+  message?: string;
   sensitivity?: number;
   count?: number;
   user?: User;
@@ -354,7 +394,7 @@ export async function getPersonalMedia(userId: string, sensitivity: number): Pro
   });
   if (res.status === 403) {
     const data = await res.json().catch(() => ({ locked: true }));
-    return { items: [], locked: true, consentRevoked: data.consentRevoked };
+    return { items: [], locked: true, consentRevoked: data.consentRevoked, code: data.code, error: data.error, message: data.message };
   }
   if (!res.ok) {
     const data = await res.json().catch(() => ({ error: 'Query failed' }));
@@ -417,7 +457,10 @@ export async function deleteMedia(id: number): Promise<void> {
     method: 'DELETE',
     headers: getAuthHeaders(),
   });
-  if (!res.ok) throw new Error('Failed to delete media');
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: 'Failed to delete media' }));
+    throw new Error(err.error || 'Failed to delete media');
+  }
 }
 
 export function formatTimestamp(seconds: number): string {
@@ -707,7 +750,7 @@ export async function getEventPersonalMedia(
   );
   if (res.status === 403) {
     const data = await res.json().catch(() => ({ locked: true }));
-    return { items: [], locked: true, consentRevoked: data.consentRevoked };
+    return { items: [], locked: true, consentRevoked: data.consentRevoked, code: data.code, error: data.error, message: data.message };
   }
   if (!res.ok) {
     const data = await res.json().catch(() => ({ error: 'Query failed' }));
@@ -1923,7 +1966,8 @@ export interface BoothFinalizeResponse {
   claimUrl: string;
   qrCodeData: string;
   expiresAt: string;
-  files: any;
+  files?: any;
+  uploadStatus?: string;
 }
 
 export interface BoothSessionLead {
@@ -1937,6 +1981,8 @@ export interface BoothSessionLead {
 export interface BoothSessionDetail {
   success: boolean;
   isUnlocked: boolean;
+  uploadStatus?: 'PENDING_MEDIA' | 'COMPLETED' | string;
+  isMediaReady?: boolean;
   event: {
     id: string;
     slug: string;
@@ -1949,12 +1995,24 @@ export interface BoothSessionDetail {
   sessionId: string;
   lead?: BoothSessionLead | null;
   unlockedAt?: string | null;
+  metadata?: {
+    mode?: string;
+    layout?: string;
+    style?: string;
+    filterType?: string;
+    uploadStatus?: string;
+  };
   files?: {
     stripUrl: string;
+    originalStripUrl?: string | null;
     gifUrl?: string | null;
+    originalGifUrl?: string | null;
     webmUrl?: string | null;
+    originalWebmUrl?: string | null;
     rawStills: string[];
+    rawStillsFiltered?: string[];
     rawVideos: string[];
+    rawVideosFiltered?: string[];
   };
   downloadAllUrl?: string;
   requiredFields?: string[];
@@ -1978,6 +2036,41 @@ export async function startBoothSession(data?: {
   return res.json();
 }
 
+export interface ReserveBoothClaimInput {
+  eventId?: string;
+  eventSlug?: string;
+  sessionId: string;
+  mode?: 'MODEL_1' | 'MODEL_2';
+  layout?: string;
+  style?: string;
+  filterType?: string;
+}
+
+export interface ReserveBoothClaimResponse {
+  success: boolean;
+  sessionId: string;
+  eventId: string;
+  eventSlug: string;
+  claimId: string;
+  claimToken: string;
+  claimUrl: string;
+  qrCodeData: string;
+  expiresAt: string;
+}
+
+export async function reserveBoothClaim(data: ReserveBoothClaimInput): Promise<ReserveBoothClaimResponse> {
+  const res = await fetch(`${API_BASE}/api/booth/session/reserve-claim`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: 'Failed to reserve booth claim' }));
+    throw new Error(err.error || 'Failed to reserve booth claim');
+  }
+  return res.json();
+}
+
 export async function finalizeBoothSession(data: {
   eventId?: string;
   eventSlug?: string;
@@ -1985,13 +2078,19 @@ export async function finalizeBoothSession(data: {
   mode?: 'MODEL_1' | 'MODEL_2';
   layout?: string;
   style?: string;
+  filterType?: string;
   finalStripBase64: string;
+  originalStripBase64?: string;
   finalGifBase64?: string;
+  originalGifBase64?: string;
   finalWebmBase64?: string;
+  originalWebmBase64?: string;
   rawTakes?: Array<{
     index: number;
     stillBase64?: string;
+    stillFilteredBase64?: string;
     videoBase64?: string;
+    videoFilteredBase64?: string;
   }>;
 }): Promise<BoothFinalizeResponse> {
   const res = await fetch(`${API_BASE}/api/booth/session/finalize`, {
@@ -2000,19 +2099,43 @@ export async function finalizeBoothSession(data: {
     body: JSON.stringify(data),
   });
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ error: 'Failed to finalize booth session' }));
-    throw new Error(err.error || 'Failed to finalize booth session');
+    const rawText = await res.text().catch(() => '');
+    let errorMsg = 'Failed to finalize booth session';
+    try {
+      const parsed = JSON.parse(rawText);
+      errorMsg = parsed.error || parsed.message || errorMsg;
+    } catch {
+      if (rawText) {
+        const match = rawText.match(/<pre[^>]*>([\s\S]*?)<\/pre>/i) || rawText.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+        if (match && match[1]) {
+          errorMsg = match[1].trim();
+        } else if (rawText.length < 300) {
+          errorMsg = rawText.replace(/<[^>]+>/g, '').trim() || errorMsg;
+        }
+      }
+    }
+    throw new Error(errorMsg);
   }
   return res.json();
 }
 
 function resolveBoothAssetUrls(detail: BoothSessionDetail): BoothSessionDetail {
   const absolute = (url: string) => new URL(url, API_BASE).toString();
-  if (detail.files) detail.files = { ...detail.files,
-    stripUrl: absolute(detail.files.stripUrl),
-    gifUrl: detail.files.gifUrl ? absolute(detail.files.gifUrl) : null,
-    webmUrl: detail.files.webmUrl ? absolute(detail.files.webmUrl) : null,
-    rawStills: detail.files.rawStills.map(absolute), rawVideos: detail.files.rawVideos.map(absolute) };
+  if (detail.files) {
+    detail.files = {
+      ...detail.files,
+      stripUrl: absolute(detail.files.stripUrl),
+      originalStripUrl: detail.files.originalStripUrl ? absolute(detail.files.originalStripUrl) : null,
+      gifUrl: detail.files.gifUrl ? absolute(detail.files.gifUrl) : null,
+      originalGifUrl: detail.files.originalGifUrl ? absolute(detail.files.originalGifUrl) : null,
+      webmUrl: detail.files.webmUrl ? absolute(detail.files.webmUrl) : null,
+      originalWebmUrl: detail.files.originalWebmUrl ? absolute(detail.files.originalWebmUrl) : null,
+      rawStills: Array.isArray(detail.files.rawStills) ? detail.files.rawStills.map(absolute) : [],
+      rawStillsFiltered: Array.isArray(detail.files.rawStillsFiltered) ? detail.files.rawStillsFiltered.map(absolute) : [],
+      rawVideos: Array.isArray(detail.files.rawVideos) ? detail.files.rawVideos.map(absolute) : [],
+      rawVideosFiltered: Array.isArray(detail.files.rawVideosFiltered) ? detail.files.rawVideosFiltered.map(absolute) : [],
+    };
+  }
   if (detail.downloadAllUrl) detail.downloadAllUrl = absolute(detail.downloadAllUrl);
   return detail;
 }
@@ -2066,6 +2189,7 @@ export async function getBoothLeads(
 
 export interface BoothSettingsData {
   mode: 'MODEL_1' | 'MODEL_2';
+  activeEventSlug?: string;
   captureDuration: number;
   stylingDuration: number;
   autoBurstInterval: number;
@@ -2075,6 +2199,7 @@ export interface BoothSettingsData {
   printerName: string | null;
   printerCopies: number;
   silentPrintEnabled: boolean;
+  operatorPin?: string;
 }
 
 export async function getBoothSettings(): Promise<BoothSettingsData> {
@@ -2107,13 +2232,56 @@ export interface BoothSessionHistoryItem {
   mode: 'MODEL_1' | 'MODEL_2';
   layout: string;
   style: string;
+  filterType?: string;
   isUnlocked: boolean;
   printCount: number;
   lead: { name: string; phone: string; email: string; gender: string } | null;
   thumbnailUrl: string | null;
+  stripUrl?: string | null;
+  videoUrl?: string | null;
+  gifUrl?: string | null;
   claimUrl: string | null;
   createdAt: string;
+  files?: {
+    finalStrip?: string;
+    finalWebm?: string;
+    finalGif?: string;
+    rawTakes?: string[];
+    rawClips?: string[];
+    rawFilteredTakes?: string[];
+    rawFilteredClips?: string[];
+    [key: string]: any;
+  };
 }
+
+export async function updateEvent(
+  slug: string,
+  data: {
+    title?: string;
+    description?: string;
+    location?: string;
+    date?: string;
+    coverUrl?: string;
+    isPublic?: boolean;
+    accessMode?: 'PUBLIC' | 'UNLISTED' | 'INVITED_ONLY';
+  }
+): Promise<EventItem> {
+  const res = await fetch(`${API_BASE}/api/events/${encodeURIComponent(slug)}`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      ...getAuthHeaders(),
+    },
+    body: JSON.stringify(data),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: 'Failed to update event' }));
+    throw new Error(err.error || 'Failed to update event');
+  }
+  const body = await res.json();
+  return body.event;
+}
+
 
 export async function getBoothHistory(): Promise<BoothSessionHistoryItem[]> {
   const res = await fetch(`${API_BASE}/api/booth/history`, { headers: getAuthHeaders() });

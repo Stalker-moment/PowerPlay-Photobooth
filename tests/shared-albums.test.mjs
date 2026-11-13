@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execSync } from 'node:child_process';
 import crypto from 'node:crypto';
+import { prisma } from '../apps/api/dist/prisma.js';
 
 const API_BASE = 'http://localhost:4000';
 const uid = Math.random().toString(36).substring(2, 10);
@@ -306,10 +306,10 @@ test('3. Revocable Invitations & Token Hashing: Creates opaque token and support
 
   // Verify in database: stored value is SHA-256 hash, not plaintext token
   const expectedHash = crypto.createHash('sha256').update(dataInviteBob.inviteToken).digest('hex');
-  const dbHash = execSync(
-    `python -c "import psycopg; conn = psycopg.connect('postgresql://postgres:postgres@localhost:5432/event_gallery'); cur = conn.cursor(); cur.execute('SELECT token_hash FROM shared_album_invitations WHERE id = %s', ('${dataInviteBob.invitation.id}',)); print(cur.fetchone()[0]); conn.close()"`
-  ).toString().trim();
-  assert.equal(dbHash, expectedHash, 'Database must store SHA-256 token hash');
+  const invRecord = await prisma.sharedAlbumInvitation.findUnique({
+    where: { id: dataInviteBob.invitation.id }
+  });
+  assert.equal(invRecord?.tokenHash, expectedHash, 'Database must store SHA-256 token hash');
 
   // Alice lists invitations -> shows 1 pending
   const resListInv = await fetch(`${API_BASE}/api/albums/${sharedAlbumId}/invitations`, {

@@ -25,7 +25,7 @@ interface CamBoothModalProps {
   isOpen: boolean;
   onClose: () => void;
   user?: User | null;
-  onSuccess: () => void;
+  onSuccess?: () => void;
   initialStyle?: BoothStyleId;
   initialLayout?: BoothLayout;
   initialCaption?: string;
@@ -766,7 +766,7 @@ export default function CamBoothModal({
       await uploadSelfie(user.id, primaryShotBlob);
 
       setFaceLinked(true);
-      onSuccess();
+      onSuccess?.();
     } catch (err: any) {
       console.warn('Face enrollment error:', err);
       setFaceLinkError(err.message || t('Could not link face. You can still download your photo strip.'));
@@ -1217,7 +1217,7 @@ export default function CamBoothModal({
   };
 
   const handleFinishAndUnlock = () => {
-    if (faceLinked) onSuccess();
+    if (faceLinked) onSuccess?.();
     onClose();
   };
 

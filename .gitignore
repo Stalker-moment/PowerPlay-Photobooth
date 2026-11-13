@@ -133,3 +133,11 @@ $RECYCLE.BIN/
 
 # Isolated UI verification build
 apps/web/.next-review/
+
+# Scratch & Temporary Testing Scripts
+scratch/
+
+# Local Photobooth Session Storage & Backups
+storage/booth-sessions/
+storage/backups/
+storage/events/*/sessions/

@@ -13,12 +13,17 @@ export interface AuthRequest extends Request {
 }
 
 export async function authMiddleware(req: AuthRequest, res: Response, next: NextFunction) {
+  let token: string | undefined;
   const authHeader = req.headers.authorization;
-  if (!authHeader?.startsWith('Bearer ')) {
-    return res.status(401).json({ error: 'Access token required' });
+  if (authHeader?.startsWith('Bearer ')) {
+    token = authHeader.split(' ')[1];
+  } else if (typeof req.query.auth_token === 'string' && req.query.auth_token) {
+    token = req.query.auth_token;
   }
 
-  const token = authHeader.split(' ')[1];
+  if (!token) {
+    return res.status(401).json({ error: 'Access token required' });
+  }
   try {
     const payload = jwt.verify(token, JWT_SECRET) as {
       userId: string;
@@ -71,12 +76,17 @@ export function requireRole(allowedRoles: string[]) {
 }
 
 export async function optionalAuth(req: AuthRequest, _res: Response, next: NextFunction) {
+  let token: string | undefined;
   const authHeader = req.headers.authorization;
-  if (!authHeader?.startsWith('Bearer ')) {
-    return next();
+  if (authHeader?.startsWith('Bearer ')) {
+    token = authHeader.split(' ')[1];
+  } else if (typeof req.query.auth_token === 'string' && req.query.auth_token) {
+    token = req.query.auth_token;
   }
 
-  const token = authHeader.split(' ')[1];
+  if (!token) {
+    return next();
+  }
   try {
     const payload = jwt.verify(token, JWT_SECRET) as {
       userId: string;

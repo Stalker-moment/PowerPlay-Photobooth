@@ -1,5 +1,5 @@
 export type BoothLayout = '4-cut' | '2-cut' | 'polaroid' | 'grid-4' | 'wide-3';
-export type BoothStyleId = 'signature' | 'film' | 'ribbon' | 'gingham' | 'garden' | 'cherry' | 'journal' | 'ticket';
+export type BoothStyleId = 'signature' | 'film' | 'ribbon' | 'gingham' | 'garden' | 'cherry' | 'journal' | 'ticket' | 'powerplay-arcade' | 'powerplay-cream';
 export interface FramePalette { id: string; name: string; bg: string; text: string; border: string }
 export interface BoothStyle { id: BoothStyleId; name: string; description: string; category: 'Minimal' | 'Playful' | 'Editorial'; palette: FramePalette }
 export const BOOTH_LAYOUTS: { id: BoothLayout; name: string; shots: number; width: number; height: number; columns: number }[] = [
@@ -10,6 +10,8 @@ export const BOOTH_LAYOUTS: { id: BoothLayout; name: string; shots: number; widt
   { id: 'wide-3', name: 'Cinema trio', shots: 3, width: 2400, height: 1200, columns: 3 },
 ];
 export const BOOTH_STYLES: BoothStyle[] = [
+  { id: 'powerplay-arcade', name: 'PowerPlay Arcade', description: 'Retro golden yellow & ink.', category: 'Playful', palette: { id: 'powerplay-arcade', name: 'Arcade Yellow', bg: '#FFCF36', text: '#233958', border: '#233958' } },
+  { id: 'powerplay-cream', name: 'PowerPlay Paper', description: 'Vintage warm paper & ink.', category: 'Minimal', palette: { id: 'powerplay-cream', name: 'Cream Paper', bg: '#FFF5DC', text: '#233958', border: '#233958' } },
   { id: 'signature', name: 'Soft blue', description: 'A little blue. All you.', category: 'Minimal', palette: { id: 'signature', name: 'CAM. Blue', bg: '#DDE9F8', text: '#304B70', border: '#A7BEDC' } },
   { id: 'film', name: 'After hours', description: 'Your own little film roll.', category: 'Editorial', palette: { id: 'film', name: 'Midnight', bg: '#202C3A', text: '#F2EEDC', border: '#B7A57F' } },
   { id: 'ribbon', name: 'Ribbon club', description: 'Tied up in a good memory.', category: 'Playful', palette: { id: 'ribbon', name: 'Blush', bg: '#F8E4EC', text: '#84546C', border: '#D39AB2' } },
@@ -59,3 +61,59 @@ export const DEFAULT_POSE_GUIDANCE: string[] = [
   'Gaya Bebas Lucu / Candid & Silly',
   'Cinta / Heart Hands',
 ];
+
+export interface PhotoboothFilter {
+  id: string;
+  name: string;
+  css: string;
+  desc: string;
+}
+
+export const PHOTOBOOTH_FILTERS: PhotoboothFilter[] = [
+  {
+    id: 'normal',
+    name: 'Original',
+    css: 'none',
+    desc: 'Warna asli jepretan kamera',
+  },
+  {
+    id: 'bw',
+    name: 'B&W Classic',
+    css: 'grayscale(1) contrast(1.22) brightness(0.98)',
+    desc: 'Monokrom hitam putih kontras studio',
+  },
+  {
+    id: 'vintage',
+    name: 'Vintage 90s',
+    css: 'sepia(0.38) contrast(1.12) saturate(1.25) hue-rotate(-8deg)',
+    desc: 'Tone hangat bernuansa film retro 90-an',
+  },
+  {
+    id: 'pastel',
+    name: 'Soft Pastel',
+    css: 'brightness(1.08) contrast(0.92) saturate(1.15) sepia(0.1)',
+    desc: 'Lembut, cerah, dan estetis',
+  },
+  {
+    id: 'kglow',
+    name: 'K-Glow',
+    css: 'brightness(1.1) contrast(0.98) saturate(1.22)',
+    desc: 'Cerah merona ala photo-studio Korea',
+  },
+  {
+    id: 'chill',
+    name: 'Cyan Chill',
+    css: 'saturate(0.95) hue-rotate(15deg) contrast(1.08)',
+    desc: 'Nuansa sejuk sinematik',
+  },
+];
+
+export function resolveFilterCss(filterIdOrCss?: string): string {
+  if (!filterIdOrCss || filterIdOrCss === 'none' || filterIdOrCss === 'normal') {
+    return 'none';
+  }
+  const matched = PHOTOBOOTH_FILTERS.find((f) => f.id === filterIdOrCss);
+  if (matched) return matched.css;
+  return filterIdOrCss;
+}
+

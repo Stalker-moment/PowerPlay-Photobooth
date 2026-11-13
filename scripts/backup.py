@@ -8,10 +8,29 @@ import hashlib
 from datetime import datetime, timezone
 import psycopg
 
-DATABASE_URL = os.environ.get(
-    "DATABASE_URL",
-    "postgresql://postgres:postgres@localhost:5432/event_gallery"
-)
+import os
+import json
+import hashlib
+from datetime import datetime, timezone
+import psycopg
+
+# Load DATABASE_URL from .env if available
+env_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".env"))
+default_db_url = "postgresql://postgres:TierKun123@localhost:5432/event_gallery?schema=public"
+if os.path.exists(env_path):
+    try:
+        with open(env_path, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if line.startswith("DATABASE_URL="):
+                    val = line.split("=", 1)[1].strip().strip('"').strip("'")
+                    if val:
+                        default_db_url = val
+                    break
+    except Exception:
+        pass
+
+DATABASE_URL = os.environ.get("DATABASE_URL", default_db_url)
 STORAGE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "storage"))
 BACKUPS_DIR = os.path.join(STORAGE_DIR, "backups")
 
@@ -27,6 +46,11 @@ TABLES = [
     "match_feedback",
     "consent_records",
     "system_audit_logs",
+    "notifications",
+    "shared_albums",
+    "shared_album_members",
+    "shared_album_items",
+    "shared_album_invitations",
 ]
 
 def create_backup():
@@ -36,7 +60,8 @@ def create_backup():
     data = {}
     record_counts = {}
 
-    with psycopg.connect(DATABASE_URL) as conn:
+    clean_url = DATABASE_URL.split("?")[0]
+    with psycopg.connect(clean_url) as conn:
         with conn.cursor() as cur:
             for table in TABLES:
                 try:

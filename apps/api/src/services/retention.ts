@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { prisma } from '../prisma.js';
 import { ORIGINALS_DIR, PREVIEWS_DIR, THUMBNAILS_DIR } from '../config.js';
+import { getSessionStoragePaths } from './boothSessionService.js';
 
 interface CleanupOptions {
   controlledClockNow?: Date;
@@ -123,6 +124,40 @@ export async function cleanupExpiredMedia(options?: CleanupOptions) {
     },
   });
 
+  // 5c. Clean up expired booth session claims and their disk directories
+  const expiredClaims = await prisma.sessionClaim.findMany({
+    where: {
+      OR: [
+        { expiresAt: { lte: now } },
+        { status: 'EXPIRED' },
+      ],
+    },
+    include: { event: true },
+  });
+
+  let deletedSessionDirsCount = 0;
+  for (const claim of expiredClaims) {
+    const meta = (claim.metadata as any) || {};
+    const sessionId = meta.sessionId;
+    if (sessionId && claim.event?.slug) {
+      const paths = getSessionStoragePaths(claim.event.slug, sessionId);
+      try {
+        if (fs.existsSync(paths.sessionDir)) {
+          fs.rmSync(paths.sessionDir, { recursive: true, force: true });
+          deletedSessionDirsCount++;
+        }
+      } catch (e: any) {
+        console.warn(`[Retention] Failed to unlink session dir ${paths.sessionDir}:`, e.message);
+      }
+    }
+  }
+
+  const deletedClaims = await prisma.sessionClaim.deleteMany({
+    where: {
+      id: { in: expiredClaims.map((c) => c.id) },
+    },
+  });
+
   // 6. Record idempotent audit log
   const auditLog = await prisma.retentionAuditLog.create({
     data: {
@@ -132,8 +167,11 @@ export async function cleanupExpiredMedia(options?: CleanupOptions) {
         expiredMediaCount: expiredMedia.length,
         deletedFilesCount,
         expiredTokensCount: deletedTokens.count,
-        deletedExportJobsCount: deletedExportJobs.count,
+        expiredExportJobsCount: deletedExportJobs.count,
         deletedExportFilesCount,
+        expiredSessionClaimsCount: deletedClaims.count,
+        deletedSessionDirsCount,
+        deletedAuditLogsCount: deletedAuditLogs.count,
         clockUsed: now.toISOString(),
       }),
       executedBy,
@@ -146,6 +184,8 @@ export async function cleanupExpiredMedia(options?: CleanupOptions) {
     deletedTokensCount: deletedTokens.count,
     deletedExportJobsCount: deletedExportJobs.count,
     deletedExportFilesCount,
+    deletedSessionClaimsCount: deletedClaims.count,
+    deletedSessionDirsCount,
     auditLog,
   };
 }

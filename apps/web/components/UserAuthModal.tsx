@@ -10,11 +10,12 @@ import GoogleAuthButton from './GoogleAuthButton';
 interface UserAuthModalProps {
   isOpen: boolean;
   onClose: () => void;
-  currentUser: UserType | null;
-  onUserSelected: (user: UserType) => void;
+  currentUser?: UserType | null;
+  onUserSelected?: (user: UserType) => void;
+  onSuccess?: () => void;
 }
 
-export default function UserAuthModal({ isOpen, onClose, onUserSelected }: UserAuthModalProps) {
+export default function UserAuthModal({ isOpen, onClose, onUserSelected, onSuccess }: UserAuthModalProps) {
   const { t } = useLanguage();
   const [mode, setMode] = useState<'login' | 'register' | 'forgot'>('login');
   const [name, setName] = useState('');
@@ -39,7 +40,12 @@ export default function UserAuthModal({ isOpen, onClose, onUserSelected }: UserA
     setError(null);
     try {
       const res = await loginUser(email, password);
-      onUserSelected(res.user);
+      onUserSelected?.(res.user);
+      if (res.user.role === 'ADMIN' || res.user.role === 'ORGANIZER') {
+        window.location.href = '/portal';
+      } else {
+        onSuccess?.();
+      }
       onClose();
     } catch (err: any) {
       setError(err.message || 'Authentication failed');
@@ -55,7 +61,8 @@ export default function UserAuthModal({ isOpen, onClose, onUserSelected }: UserA
     setError(null);
     try {
       const res = await registerUser(name, email, password);
-      onUserSelected(res.user);
+      onUserSelected?.(res.user);
+      onSuccess?.();
       onClose();
     } catch (err: any) {
       setError(err.message || 'Registration failed');
@@ -171,7 +178,12 @@ export default function UserAuthModal({ isOpen, onClose, onUserSelected }: UserA
               <div className="mb-3.5">
                 <GoogleAuthButton
                   onSuccess={(auth) => {
-                    onUserSelected(auth.user);
+                    onUserSelected?.(auth.user);
+                    if (auth.user.role === 'ADMIN' || auth.user.role === 'ORGANIZER') {
+                      window.location.href = '/portal';
+                    } else {
+                      onSuccess?.();
+                    }
                     onClose();
                   }}
                   onError={(err) => setError(err)}

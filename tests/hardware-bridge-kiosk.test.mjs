@@ -15,11 +15,18 @@ describe('CAM-E-07: Native Kiosk & Universal Camera Bridge Engine', () => {
     const mainPy = path.join(ROOT_DIR, 'apps', 'hardware-bridge', 'main.py');
     assert.ok(fs.existsSync(mainPy), 'apps/hardware-bridge/main.py must exist');
 
-    const result = spawnSync('python', [mainPy, '--test'], {
+    let result = spawnSync('python', [mainPy, '--test'], {
       cwd: ROOT_DIR,
       encoding: 'utf8',
       timeout: 30000
     });
+    if (result.error || result.status !== 0) {
+      result = spawnSync('py', ['-3.11', mainPy, '--test'], {
+        cwd: ROOT_DIR,
+        encoding: 'utf8',
+        timeout: 30000
+      });
+    }
 
     assert.equal(result.status, 0, `Hardware bridge self-test failed:\n${result.stdout}\n${result.stderr}`);
     assert.match(result.stdout, /ALL HARDWARE BRIDGE SUBSYSTEM CHECKS PASSED SUCCESSFULLY/);
