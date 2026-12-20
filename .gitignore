@@ -137,7 +137,44 @@ apps/web/.next-review/
 # Scratch & Temporary Testing Scripts
 scratch/
 
-# Local Photobooth Session Storage & Backups
+# Local Photobooth Session Storage, Face Crops & Backups
 storage/booth-sessions/
 storage/backups/
+storage/face_crops/
 storage/events/*/sessions/
+
+# Payment signing material (never commit private keys)
+private-key/
+
+# Local AI Agent, Skills, Handoff, State, Plan & Audit Logs (keep local only)
+AGENTS.md
+CLAUDE.md
+CODEX.md
+GEMINI.md
+*AGENT*.md
+*HANDOFF*.md
+*SESSION_LOG*.md
+system_prompt*.md
+PROJECT_STATE.json
+ROADMAP.md
+EVENT_PHOTOBOOTH_PLAN.json
+docs/EVENT_PHOTOBOOTH_PLAN.json
+docs/EVENT_PHOTOBOOTH_REFLOW_PLAN.md
+docs/POWERPLAY_REMEDIATION.md
+docs/BETAWI_UI_REFRESH.md
+docs/BRAND_CONTROLS_VERIFICATION.md
+docs/DOKU_PRODUCTION_UX_AUDIT.md
+docs/TOUCH_TERMINAL_REFRESH.md
+docs/PRODUCTION_LAUNCH_GUIDE.md
+.agent/
+.agents/
+.claude/
+.codex/
+.gemini/
+.cursor/
+skills/
+**/skills/
+scratch/
+**/scratch/
+query
+docs/stisvc

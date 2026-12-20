@@ -34,10 +34,13 @@ contextBridge.exposeInMainWorld('kioskBridge', {
   },
 
   /**
-   * Request kiosk unlock / exit via admin PIN.
+   * Exit requires account/password verification by the API in the main process.
    */
-  requestAdminExit: async (pin) => {
-    return ipcRenderer.invoke('kiosk:admin-exit', pin);
-  }
+  requestAdminExit: async (credentials) => ipcRenderer.invoke('kiosk:admin-exit', credentials),
+  onAdminPrompt: (callback) => {
+    const handler = () => callback();
+    ipcRenderer.on('kiosk:admin-prompt', handler);
+    return () => ipcRenderer.removeListener('kiosk:admin-prompt', handler);
+  },
 });
 

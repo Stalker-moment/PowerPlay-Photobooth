@@ -1,0 +1,9 @@
+/* Icon controls only: keep card and text-button alignment intentional. */
+:where(.cam-icon-button:not(.hidden):not(.nav-menu):not([hidden])) { display: inline-flex; }
+:root .cam-icon-button { align-items: center; justify-content: center; flex-shrink: 0; min-width: 44px; min-height: 44px; padding: 0; line-height: 1; }
+:root .cam-icon-button > svg { display: block; flex-shrink: 0; margin: 0; }
+:root .cam-icon-button:focus-visible { outline: 3px solid #8d2c68; outline-offset: 3px; }
+@media (prefers-reduced-motion: reduce) { .cam-icon-button { transition: none; animation: none; } }
+
+/* Leave room for the enlarged password visibility control in both states. */
+.relative:has(> .cam-password-toggle) > input { padding-inline-end: 60px; }

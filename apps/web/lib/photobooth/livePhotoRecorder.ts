@@ -18,9 +18,195 @@ export interface LivePhotoTake {
 }
 
 export interface LivePhotoRecordOptions {
-  durationMs?: number;       // Recording duration (default 3200ms, fallback 1500ms)
-  sampleCount?: number;      // Number of frames to sample for canvas/GIF loop (default 32)
+  durationMs?: number;       // Recording duration (default 5000ms)
+  sampleCount?: number;      // Number of frames to sample for canvas/GIF loop
   filterCss?: string;        // Active filter CSS to bake into preview
+  mirror?: boolean;          // Whether to horizontally mirror sampled frames (default true)
+}
+
+export interface CountdownLiveRecorderHandle {
+  finish: (finalRawStill: string, finalFilteredStill?: string) => Promise<LivePhotoTake>;
+  abort: () => void;
+}
+
+/**
+ * Starts recording a Live Photo immediately when the countdown starts (e.g. 5..4..3..2..1),
+ * capturing real motion leading right up to the shutter moment.
+ * Call `finish(finalStill)` at countdown 0 so the final posed photo closes the clip with zero post-shutter lag.
+ */
+export function startCountdownLiveRecording(
+  video: HTMLVideoElement,
+  stream: MediaStream | null,
+  options: LivePhotoRecordOptions = {}
+): CountdownLiveRecorderHandle {
+  const durationMs = Math.max(1500, Math.min(10000, options.durationMs || 5000));
+  const targetSampleCount = Math.min(48, Math.max(20, options.sampleCount || Math.round((durationMs / 1000) * 8)));
+  const filterCss = options.filterCss || 'none';
+  const mirror = options.mirror !== false;
+  const id = `live_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+  const startedAt = Date.now();
+
+  const width = video.videoWidth || 1920;
+  const height = video.videoHeight || 1080;
+
+  const sampleCanvas = document.createElement('canvas');
+  const sampleWidth = Math.min(960, width);
+  const sampleHeight = Math.max(1, Math.round((height / width) * sampleWidth));
+  sampleCanvas.width = sampleWidth;
+  sampleCanvas.height = sampleHeight;
+  const sampleCtx = sampleCanvas.getContext('2d', { willReadFrequently: true });
+  if (sampleCtx) {
+    sampleCtx.imageSmoothingEnabled = true;
+    sampleCtx.imageSmoothingQuality = 'high';
+  }
+
+  const sampledFrames: string[] = [];
+  const captureSampleFrame = () => {
+    if (!sampleCtx || !video || video.readyState < 2 || !video.videoWidth) return;
+    sampleCtx.save();
+    if (mirror) {
+      sampleCtx.translate(sampleWidth, 0);
+      sampleCtx.scale(-1, 1);
+    }
+    if (filterCss && filterCss !== 'none') {
+      try {
+        sampleCtx.filter = filterCss;
+      } catch {}
+    }
+    sampleCtx.drawImage(video, 0, 0, sampleWidth, sampleHeight);
+    sampleCtx.restore();
+    sampledFrames.push(sampleCanvas.toDataURL('image/jpeg', 0.80));
+  };
+
+  // Capture initial frame right as countdown begins
+  captureSampleFrame();
+
+  const sampleIntervalMs = Math.max(60, Math.floor(durationMs / targetSampleCount));
+  let sampleTimer: ReturnType<typeof setInterval> | null = setInterval(() => {
+    if (sampledFrames.length >= targetSampleCount - 1) return;
+    captureSampleFrame();
+  }, sampleIntervalMs);
+
+  let recorder: MediaRecorder | null = null;
+  let chosenMime = 'video/webm';
+  const chunks: Blob[] = [];
+  let aborted = false;
+  let stoppedPromiseResolve: () => void = () => {};
+  let recorderStopped = true;
+
+  const stoppedPromise = new Promise<void>((resolve) => {
+    stoppedPromiseResolve = resolve;
+  });
+
+  if (stream && typeof window !== 'undefined' && typeof MediaRecorder !== 'undefined') {
+    try {
+      const candidateTypes = [
+        'video/mp4;codecs=avc1',
+        'video/mp4',
+        'video/webm;codecs=vp9',
+        'video/webm;codecs=vp8',
+        'video/webm',
+      ];
+      for (const t of candidateTypes) {
+        if (MediaRecorder.isTypeSupported(t)) {
+          chosenMime = t;
+          break;
+        }
+      }
+
+      recorder = new MediaRecorder(stream, {
+        mimeType: chosenMime,
+        videoBitsPerSecond: 3_500_000,
+      });
+      recorderStopped = false;
+
+      recorder.ondataavailable = (e) => {
+        if (!aborted && e.data && e.data.size > 0) chunks.push(e.data);
+      };
+      recorder.onstop = () => {
+        recorderStopped = true;
+        stoppedPromiseResolve();
+      };
+      recorder.onerror = () => {
+        recorderStopped = true;
+        stoppedPromiseResolve();
+      };
+      recorder.start(150);
+    } catch {
+      recorder = null;
+      recorderStopped = true;
+      stoppedPromiseResolve();
+    }
+  } else {
+    stoppedPromiseResolve();
+  }
+
+  const cleanupTimers = () => {
+    if (sampleTimer) {
+      clearInterval(sampleTimer);
+      sampleTimer = null;
+    }
+  };
+
+  return {
+    abort: () => {
+      aborted = true;
+      cleanupTimers();
+      try {
+        if (recorder && recorder.state === 'recording') {
+          recorder.stop();
+        }
+      } catch {}
+      chunks.length = 0;
+      sampledFrames.length = 0;
+    },
+    finish: async (finalRawStill: string, finalFilteredStill?: string): Promise<LivePhotoTake> => {
+      cleanupTimers();
+      const stillDataUrl = finalFilteredStill || finalRawStill;
+
+      // Append final crisp shutter frame as the closing pose of the Live Photo
+      captureSampleFrame();
+      if (sampledFrames.length === 0) {
+        sampledFrames.push(stillDataUrl);
+      }
+
+      if (recorder && !recorderStopped) {
+        try {
+          if (recorder.state === 'recording') {
+            recorder.stop();
+          } else {
+            stoppedPromiseResolve?.();
+          }
+        } catch {
+          stoppedPromiseResolve?.();
+        }
+        await Promise.race([
+          stoppedPromise,
+          new Promise<void>((res) => setTimeout(res, 600)),
+        ]);
+      }
+
+      let videoBlob: Blob | undefined;
+      let videoClipUrl = stillDataUrl;
+      if (!aborted && chunks.length > 0) {
+        videoBlob = new Blob(chunks, { type: chosenMime });
+        videoClipUrl = URL.createObjectURL(videoBlob);
+      }
+
+      const elapsedMs = Math.max(1000, Math.min(durationMs + 500, Date.now() - startedAt));
+      return {
+        id,
+        stillDataUrl,
+        rawStillDataUrl: finalRawStill,
+        videoClipUrl,
+        videoBlob,
+        frames: [...sampledFrames],
+        frameSnapshots: [...sampledFrames],
+        durationMs: Math.max(durationMs, elapsedMs),
+        timestamp: Date.now(),
+      };
+    },
+  };
 }
 
 /**
@@ -31,11 +217,10 @@ export async function recordLivePhotoTake(
   stream: MediaStream | null,
   options: LivePhotoRecordOptions = {}
 ): Promise<LivePhotoTake> {
-  // Enhanced duration for lifelike Live Photo movement (3200ms, backward compatible with 1500ms)
-  const durationMs = options.durationMs || 3200;
-  // High density sample count for silky smooth 32-frame natural real-time motion
-  const sampleCount = options.sampleCount || 32;
+  const durationMs = Math.max(1500, Math.min(10000, options.durationMs || 5000));
+  const sampleCount = Math.min(48, Math.max(20, options.sampleCount || Math.round((durationMs / 1000) * 8)));
   const filterCss = options.filterCss || 'none';
+  const mirror = options.mirror !== false;
   const id = `live_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
 
   const width = video.videoWidth || 1920;
@@ -49,8 +234,10 @@ export async function recordLivePhotoTake(
   if (sCtx) {
     sCtx.imageSmoothingEnabled = true;
     sCtx.imageSmoothingQuality = 'high';
-    sCtx.translate(width, 0);
-    sCtx.scale(-1, 1);
+    if (mirror) {
+      sCtx.translate(width, 0);
+      sCtx.scale(-1, 1);
+    }
     sCtx.drawImage(video, 0, 0, width, height);
   }
   const rawStillDataUrl = stillCanvas.toDataURL('image/jpeg', 0.96);
@@ -62,8 +249,10 @@ export async function recordLivePhotoTake(
   if (fCtx) {
     fCtx.imageSmoothingEnabled = true;
     fCtx.imageSmoothingQuality = 'high';
-    fCtx.translate(width, 0);
-    fCtx.scale(-1, 1);
+    if (mirror) {
+      fCtx.translate(width, 0);
+      fCtx.scale(-1, 1);
+    }
     if (filterCss && filterCss !== 'none') {
       try {
         fCtx.filter = filterCss;
@@ -79,7 +268,7 @@ export async function recordLivePhotoTake(
 
   // Native Full HD sampling canvas for razor-sharp, photorealistic video strips
   const sampleCanvas = document.createElement('canvas');
-  const sampleWidth = Math.min(1920, width);
+  const sampleWidth = Math.min(960, width);
   const sampleHeight = Math.round((height / width) * sampleWidth);
   sampleCanvas.width = sampleWidth;
   sampleCanvas.height = sampleHeight;
@@ -94,8 +283,10 @@ export async function recordLivePhotoTake(
     const interval = setInterval(() => {
       if (sampleCtx && video && video.readyState >= 2) {
         sampleCtx.save();
-        sampleCtx.translate(sampleWidth, 0);
-        sampleCtx.scale(-1, 1);
+        if (mirror) {
+          sampleCtx.translate(sampleWidth, 0);
+          sampleCtx.scale(-1, 1);
+        }
         if (filterCss && filterCss !== 'none') {
           try {
             sampleCtx.filter = filterCss;
@@ -103,7 +294,7 @@ export async function recordLivePhotoTake(
         }
         sampleCtx.drawImage(video, 0, 0, sampleWidth, sampleHeight);
         sampleCtx.restore();
-        sampledFrames.push(sampleCanvas.toDataURL('image/jpeg', 0.96));
+        sampledFrames.push(sampleCanvas.toDataURL('image/jpeg', 0.82));
       }
       count++;
       if (count >= sampleCount) {
@@ -208,7 +399,7 @@ export function cleanupLivePhotoTakes(takes: LivePhotoTake[]) {
  * Synthesize a valid LivePhotoTake with animated video blob from a still photo data URL
  * Guarantees every timeout take or fallback slot has a working video clip and sampled frames.
  */
-export async function createLiveTakeFromStill(stillDataUrl: string, durationMs = 2000): Promise<LivePhotoTake> {
+export async function createLiveTakeFromStill(stillDataUrl: string, durationMs = 5000): Promise<LivePhotoTake> {
   const id = `live_synth_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
   let videoBlob: Blob | undefined;
   let videoClipUrl = stillDataUrl;
@@ -451,7 +642,7 @@ export async function createFilteredVideoFromFrames(
 
       recorder.start(100);
       const track = stream.getVideoTracks()[0] as any;
-      const targetDuration = Math.min(2200, options.durationMs || 2000);
+      const targetDuration = Math.min(10000, Math.max(1500, options.durationMs || 5000));
       const frameInterval = Math.max(25, Math.floor(1000 / fps));
       const startTime = performance.now();
 

@@ -804,5 +804,6 @@ export const indonesian: Record<string, string> = {
   "Tautan Berhasil Disalin!": "Tautan Berhasil Disalin!",
   "Selesai & Buat Kode QR": "Selesai & Buat Kode QR",
   "Menyimpan foto & membuat QR…": "Menyimpan foto & membuat QR…",
-  "Pengunjung Berikutnya / Selesai": "Pengunjung Berikutnya / Selesai"
+  "Pengunjung Berikutnya / Selesai": "Pengunjung Berikutnya / Selesai",
+  "Close": "Tutup"
 };

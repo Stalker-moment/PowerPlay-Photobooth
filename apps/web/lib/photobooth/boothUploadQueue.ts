@@ -8,7 +8,7 @@
  * 4. Kiosk resets immediately for the next guest without waiting for uploads.
  */
 
-import { finalizeBoothSession } from '../api';
+import { finalizeBoothSession, reportBoothUploadProgress } from '../api';
 
 export interface BoothUploadJobPayload {
   eventId?: string;
@@ -46,6 +46,21 @@ export interface BoothUploadJob {
   lastError?: string;
 }
 
+export type BoothUploadStage = 'queued' | 'uploading' | 'processing' | 'failed' | 'completed';
+
+export interface BoothUploadJobSummary {
+  sessionId: string;
+  claimToken: string;
+  status: 'pending' | 'uploading' | 'completed' | 'failed';
+  stage: BoothUploadStage;
+  progress: number;
+  loadedBytes?: number;
+  totalBytes?: number;
+  attempts: number;
+  lastError?: string;
+  updatedAt: number;
+}
+
 export interface BoothUploadQueueStatus {
   total: number;
   pending: number;
@@ -53,8 +68,25 @@ export interface BoothUploadQueueStatus {
   completed: number;
   failed: number;
   activeJobId?: string;
+  activeJobProgress?: number;
+  activeJobStage?: BoothUploadStage;
+  activeJobLoadedBytes?: number;
+  activeJobTotalBytes?: number;
   lastError?: string;
+  jobs?: BoothUploadJobSummary[];
 }
+
+interface LiveJobProgress {
+  progress: number;
+  stage: BoothUploadStage;
+  loadedBytes?: number;
+  totalBytes?: number;
+}
+
+const liveProgressMap = new Map<string, LiveJobProgress>();
+let lastRemoteReportAt = 0;
+let lastRemoteReportStage = '';
+let lastRemoteReportPct = -1;
 
 const DB_NAME = 'cam_photobooth_upload_queue';
 const DB_VERSION = 1;
@@ -138,6 +170,33 @@ export async function getQueueStatus(): Promise<BoothUploadQueueStatus> {
   const activeJob = jobs.find((j) => j.status === 'uploading');
   const lastFailedJob = jobs.find((j) => j.status === 'failed');
 
+  const summaries: BoothUploadJobSummary[] = jobs.map((j) => {
+    const live = liveProgressMap.get(j.sessionId);
+    const defaultStage: BoothUploadStage =
+      j.status === 'completed'
+        ? 'completed'
+        : j.status === 'failed'
+        ? 'failed'
+        : j.status === 'uploading'
+        ? 'uploading'
+        : 'queued';
+    const defaultProgress = j.status === 'completed' ? 100 : j.status === 'uploading' ? 5 : j.status === 'pending' ? 2 : 0;
+    return {
+      sessionId: j.sessionId,
+      claimToken: j.claimToken,
+      status: j.status,
+      stage: live?.stage ?? defaultStage,
+      progress: j.status === 'completed' ? 100 : (live?.progress ?? defaultProgress),
+      loadedBytes: live?.loadedBytes,
+      totalBytes: live?.totalBytes,
+      attempts: j.attempts,
+      lastError: j.lastError,
+      updatedAt: j.updatedAt,
+    };
+  });
+
+  const activeSummary = activeJob ? summaries.find((s) => s.sessionId === activeJob.sessionId) : undefined;
+
   return {
     total: jobs.length,
     pending,
@@ -145,7 +204,12 @@ export async function getQueueStatus(): Promise<BoothUploadQueueStatus> {
     completed,
     failed,
     activeJobId: activeJob?.id,
+    activeJobProgress: activeSummary?.progress,
+    activeJobStage: activeSummary?.stage,
+    activeJobLoadedBytes: activeSummary?.loadedBytes,
+    activeJobTotalBytes: activeSummary?.totalBytes,
     lastError: lastFailedJob?.lastError,
+    jobs: summaries,
   };
 }
 
@@ -181,18 +245,18 @@ export async function enqueueUploadJob(item: {
   return new Promise((resolve) => {
     try {
       const tx = db.transaction(STORE_NAME, 'readwrite');
-      const store = tx.objectStore(STORE_NAME);
-      const req = store.put(job);
-      req.onsuccess = () => {
+      tx.objectStore(STORE_NAME).put(job);
+      // A request's success is not a durable transaction commit (quota/abort can still fail).
+      tx.oncomplete = () => {
+        db.close();
+        liveProgressMap.set(job.sessionId, { progress: 2, stage: 'queued' });
+        void reportBoothUploadProgress({ sessionId: job.sessionId, progress: 2, stage: 'queued' });
         getQueueStatus().then(notifyListeners);
         startQueueWorker();
         resolve(job);
       };
-      req.onerror = () => resolve(null);
-      tx.oncomplete = () => db.close();
-    } catch {
-      resolve(null);
-    }
+      tx.onerror = tx.onabort = () => { db.close(); resolve(null); };
+    } catch { db.close(); resolve(null); }
   });
 }
 
@@ -243,6 +307,24 @@ async function pruneOldCompletedJobs(maxKeep = 15): Promise<void> {
   } catch {}
 }
 
+export async function retryUploadJob(sessionId: string): Promise<void> {
+  const jobs = await getAllUploadJobs();
+  const target = jobs.find((j) => j.sessionId === sessionId);
+  if (!target || target.status === 'completed') return;
+  target.status = 'pending';
+  target.attempts = 0;
+  delete target.lastError;
+  liveProgressMap.set(sessionId, { progress: 2, stage: 'queued' });
+  await updateJob(target);
+  void reportBoothUploadProgress({ sessionId, progress: 2, stage: 'queued' });
+  if (workerTimer) {
+    clearTimeout(workerTimer);
+    workerTimer = null;
+    workerRunning = false;
+  }
+  startQueueWorker();
+}
+
 export function startQueueWorker(): void {
   if (workerRunning) return;
   if (typeof window === 'undefined') return;
@@ -257,8 +339,15 @@ export function startQueueWorker(): void {
 
     try {
       const jobs = await getAllUploadJobs();
+      // Recover any stale 'uploading' job interrupted by an unexpected tab reload
+      const staleUploading = jobs.find((j) => j.status === 'uploading' && !liveProgressMap.has(j.sessionId) && Date.now() - j.updatedAt > 5000);
+      if (staleUploading) {
+        staleUploading.status = 'pending';
+        await updateJob(staleUploading);
+      }
       // Pick next job: prioritize 'pending', then retriable 'failed' jobs (attempts < 8)
       const nextJob =
+        staleUploading ||
         jobs.find((j) => j.status === 'pending') ||
         jobs.find((j) => j.status === 'failed' && j.attempts < 8 && Date.now() - j.updatedAt > 10000);
 
@@ -271,15 +360,48 @@ export function startQueueWorker(): void {
       // Mark uploading
       nextJob.status = 'uploading';
       nextJob.attempts += 1;
+      liveProgressMap.set(nextJob.sessionId, { progress: 5, stage: 'uploading' });
+      lastRemoteReportAt = 0;
+      lastRemoteReportStage = '';
+      lastRemoteReportPct = -1;
       await updateJob(nextJob);
+      void reportBoothUploadProgress({ sessionId: nextJob.sessionId, progress: 5, stage: 'uploading' });
 
       try {
         console.log(`[boothUploadQueue] Starting background upload for session ${nextJob.sessionId} (attempt ${nextJob.attempts})...`);
-        const res = await finalizeBoothSession(nextJob.payload);
+        let lastLocalNotifyAt = 0;
+        const res = await finalizeBoothSession(nextJob.payload, {
+          onUploadProgress: (pct, loaded, total) => {
+            const isUploadDone = pct >= 100 || (total > 0 && loaded >= total);
+            const overall = isUploadDone ? 82 : Math.max(5, Math.min(80, Math.round(5 + pct * 0.75)));
+            const stage: BoothUploadStage = isUploadDone ? 'processing' : 'uploading';
+            liveProgressMap.set(nextJob.sessionId, {
+              progress: overall,
+              stage,
+              loadedBytes: loaded,
+              totalBytes: total,
+            });
+            const now = Date.now();
+            if (isUploadDone || now - lastLocalNotifyAt >= 200) {
+              lastLocalNotifyAt = now;
+              getQueueStatus().then(notifyListeners).catch(() => {});
+            }
+            if (
+              stage !== lastRemoteReportStage ||
+              (now - lastRemoteReportAt >= 1400 && Math.abs(overall - lastRemoteReportPct) >= 5)
+            ) {
+              lastRemoteReportAt = now;
+              lastRemoteReportStage = stage;
+              lastRemoteReportPct = overall;
+              void reportBoothUploadProgress({ sessionId: nextJob.sessionId, progress: overall, stage });
+            }
+          },
+        });
         console.log(`[boothUploadQueue] Session ${nextJob.sessionId} finalized successfully!`, res);
 
         nextJob.status = 'completed';
         delete nextJob.lastError;
+        liveProgressMap.set(nextJob.sessionId, { progress: 100, stage: 'completed' });
         await updateJob(nextJob);
 
         // Immediate next step
@@ -291,9 +413,17 @@ export function startQueueWorker(): void {
           // Already saved on server, mark completed cleanly
           nextJob.status = 'completed';
           delete nextJob.lastError;
+          liveProgressMap.set(nextJob.sessionId, { progress: 100, stage: 'completed' });
         } else {
           nextJob.status = 'failed';
           nextJob.lastError = err.message || 'Gagal mengunggah media';
+          liveProgressMap.set(nextJob.sessionId, { progress: 0, stage: 'failed' });
+          void reportBoothUploadProgress({
+            sessionId: nextJob.sessionId,
+            progress: 0,
+            stage: 'failed',
+            error: nextJob.lastError,
+          });
         }
         await updateJob(nextJob);
 

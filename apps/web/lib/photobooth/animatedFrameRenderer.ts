@@ -12,9 +12,18 @@ import {
   getBoothLayout,
   getBoothStyle,
   getPhotoWindows,
+  getEventLogo,
+  isA5Layout,
   resolveFilterCss,
 } from './designs';
-import { drawDecoration, PhotoCropAdjustment, StripSticker } from './render';
+import {
+  clipPhotoWindowPath,
+  drawA5CollageExtras,
+  drawDecoration,
+  drawPhotoWindowAccent,
+  PhotoCropAdjustment,
+  StripSticker,
+} from './render';
 import { GifEncoder, GifFrameInput, buildAdaptivePalette } from './gifEncoder';
 
 export interface AnimatedFrameSlot {
@@ -37,6 +46,7 @@ export interface AnimatedFrameOptions {
   logoUrl?: string;
   fps?: number; // Default 30 fps for video, 12 for GIF
   scale?: number; // Default 1.0 for Full Native HD video
+  durationMs?: number; // Live clip duration in ms (default 5000ms)
   playbackSpeed?: number; // Default 1.0x natural human speed
   loopMode?: 'natural' | 'boomerang'; // Default 'natural'
 }
@@ -127,9 +137,10 @@ function drawSingleStripComposite(
   const palette = options.palette ?? style.palette;
   const { width, height } = layout;
   const horizontal = options.layout === 'wide-3';
+  const isA5 = isA5Layout(options.layout);
 
-  // 1. Background & ornaments
-  drawDecoration(ctx, options.style, width, height, palette);
+  // 1. Background, ornaments & A5 soft white-edge fade
+  drawDecoration(ctx, options.style, width, height, palette, options.layout);
 
   // 2. Photo Windows with natural 1.0x live motion
   const windows = getPhotoWindows(options.layout);
@@ -158,14 +169,7 @@ function drawSingleStripComposite(
     }
 
     ctx.save();
-    ctx.beginPath();
-    ctx.roundRect(
-      box.x,
-      box.y,
-      box.width,
-      box.height,
-      options.style === 'ribbon' ? width * 0.035 : options.style === 'signature' ? width * 0.012 : 0
-    );
+    clipPhotoWindowPath(ctx, options.style, box, i, width);
     ctx.clip();
 
     if (photo) {
@@ -203,24 +207,22 @@ function drawSingleStripComposite(
     }
     ctx.restore();
 
-    if (options.style === 'film') {
-      ctx.save();
-      ctx.fillStyle = palette.text;
-      ctx.font = `${width * 0.016}px monospace`;
-      ctx.fillText(`CAM ${String(i + 1).padStart(2, '0')} ▸`, box.x, box.y + box.height + width * 0.024);
-      ctx.restore();
-    }
+    drawPhotoWindowAccent(ctx, options.style, box, i, width, palette);
+  }
+
+  if (isA5) {
+    drawA5CollageExtras(ctx, options.style, width, height, palette, windows, options.layout);
   }
 
   // 3. Optional Logo & Overlay
   if (logoImg) {
-    const logoMaxH = width * (horizontal ? 0.05 : 0.07);
-    const logoMaxW = width * 0.35;
+    const logoMaxH = isA5 ? height * 0.094 : horizontal ? height * 0.12 : width * 0.13;
+    const logoMaxW = isA5 ? width * 0.41 : width * 0.35;
     const logoScale = Math.min(logoMaxW / logoImg.naturalWidth, logoMaxH / logoImg.naturalHeight, 1);
     const lw = logoImg.naturalWidth * logoScale;
     const lh = logoImg.naturalHeight * logoScale;
     const lx = width / 2 - lw / 2;
-    const ly = horizontal ? height * 0.03 : width * 0.035;
+    const ly = isA5 ? height * 0.05 : horizontal ? height * 0.03 : width * 0.035;
     ctx.drawImage(logoImg, lx, ly, lw, lh);
   }
 
@@ -249,25 +251,36 @@ function drawSingleStripComposite(
     ctx.fillText(masthead, width / 2, titleY, width * 0.8);
   }
 
-  const footerY = height - (horizontal ? height * 0.16 : width * 0.22);
-  const titleFontFamily = options.style === 'journal' || options.style === 'ribbon' ? 'Georgia' : 'Arial, sans-serif';
-  const titleStyle = options.style === 'ribbon' ? 'italic' : '500';
-  const titleBaseSize = width * (horizontal ? 0.028 : 0.042);
+  const hasA5SubMeta = Boolean(options.date || options.name);
+  const footerY = isA5 ? (hasA5SubMeta ? height * 0.861 : height * 0.865) : height - (horizontal ? height * 0.16 : width * 0.22);
+  const titleFontFamily =
+    isA5 || options.style.startsWith('powerplay-a5-')
+      ? 'Berkshire, Georgia, serif'
+      : options.style === 'journal' || options.style === 'ribbon'
+      ? 'Georgia'
+      : 'Arial, sans-serif';
+  const titleStyle =
+    isA5 || options.style.startsWith('powerplay-a5-')
+      ? '400'
+      : options.style === 'ribbon'
+      ? 'italic'
+      : '500';
+  const titleBaseSize = width * (isA5 ? 0.036 : horizontal ? 0.028 : 0.042);
 
   drawFittedTextLocal(
     ctx,
-    options.title?.trim() || 'Capture at moment',
+    options.title?.trim() || (isA5 ? 'PowerPlay 3.0' : 'Capture at moment'),
     width / 2,
     footerY,
-    width * 0.85,
+    width * (isA5 ? 0.78 : 0.85),
     titleBaseSize,
     titleFontFamily,
     titleStyle
   );
 
   if (options.date) {
-    ctx.font = `${width * (horizontal ? 0.014 : 0.025)}px monospace`;
-    ctx.fillText(options.date, width / 2, footerY + width * 0.05, width * 0.85);
+    ctx.font = `${width * (isA5 ? 0.0165 : horizontal ? 0.014 : 0.025)}px monospace`;
+    ctx.fillText(options.date, width / 2, footerY + width * (isA5 ? 0.033 : 0.05), width * 0.85);
   }
 
   if (options.name) {
@@ -275,16 +288,27 @@ function drawSingleStripComposite(
       ctx,
       options.name,
       width / 2,
-      footerY + width * 0.09,
+      footerY + width * (isA5 ? (options.date ? 0.06 : 0.034) : 0.09),
       width * 0.85,
-      width * (horizontal ? 0.012 : 0.02),
+      width * (isA5 ? 0.016 : horizontal ? 0.012 : 0.02),
       'Arial, sans-serif',
       'normal'
     );
   }
 
-  ctx.font = `${width * (horizontal ? 0.01 : 0.018)}px monospace`;
-  ctx.fillText('CAM.', width / 2, height - (horizontal ? height * 0.025 : width * 0.035), width * 0.5);
+  ctx.font = `700 ${width * (isA5 ? 0.0148 : horizontal ? 0.01 : 0.018)}px Barlow, monospace`;
+  ctx.fillText(
+    isA5 ? '@POWERPLAY_3.0  ·  TEKNIK ELEKTRO UNS  ·  2026' : 'POWERPLAY 3.0 · CAM.',
+    width / 2,
+    isA5
+      ? options.date && options.name
+        ? height * 0.916
+        : hasA5SubMeta
+        ? height * 0.907
+        : height * 0.896
+      : height - (horizontal ? height * 0.025 : width * 0.035),
+    width * 0.78
+  );
 
   // 5. Stickers
   for (const sticker of options.stickers ?? []) {
@@ -342,9 +366,9 @@ export async function renderAnimatedStripGif(options: AnimatedFrameOptions): Pro
   // 3. Pre-load optional logo and overlay
   let logoImg: HTMLImageElement | null = null;
   let overlayImg: HTMLImageElement | null = null;
-  if (options.logoUrl) {
+  if (options.logoUrl || getEventLogo(options.style)) {
     try {
-      logoImg = await loadImg(options.logoUrl);
+      logoImg = await loadImg((options.logoUrl || getEventLogo(options.style))!);
     } catch {}
   }
   if (options.overlayUrl) {
@@ -417,7 +441,7 @@ export async function renderAnimatedStripGif(options: AnimatedFrameOptions): Pro
  */
 export async function renderAnimatedStripVideo(
   options: AnimatedFrameOptions,
-  durationMs = 2600
+  durationMs?: number
 ): Promise<{ blob: Blob; dataUrl: string; mimeType: string }> {
   const layout = getBoothLayout(options.layout);
   // Full HD studio quality (Scale 0.75 for lightning-fast encoding and silky 30 FPS playback)
@@ -443,9 +467,9 @@ export async function renderAnimatedStripVideo(
 
   let logoImg: HTMLImageElement | null = null;
   let overlayImg: HTMLImageElement | null = null;
-  if (options.logoUrl) {
+  if (options.logoUrl || getEventLogo(options.style)) {
     try {
-      logoImg = await loadImg(options.logoUrl);
+      logoImg = await loadImg((options.logoUrl || getEventLogo(options.style))!);
     } catch {}
   }
   if (options.overlayUrl) {
@@ -564,7 +588,7 @@ export async function renderAnimatedStripVideo(
 
       const targetFps = 30;
       const frameIntervalMs = 1000 / targetFps;
-      const targetDuration = Math.min(2600, durationMs || 2600);
+      const targetDuration = Math.min(10000, Math.max(1500, durationMs || options.durationMs || 5000));
       const totalFrames = Math.round((targetDuration / 1000) * targetFps);
       const startTime = performance.now();
       let animRunning = true;
@@ -654,9 +678,9 @@ export async function createAnimatedStripPlayer(
 
   let logoImg: HTMLImageElement | null = null;
   let overlayImg: HTMLImageElement | null = null;
-  if (options.logoUrl) {
+  if (options.logoUrl || getEventLogo(options.style)) {
     try {
-      logoImg = await loadImg(options.logoUrl);
+      logoImg = await loadImg((options.logoUrl || getEventLogo(options.style))!);
     } catch {}
   }
   if (options.overlayUrl) {
@@ -667,7 +691,7 @@ export async function createAnimatedStripPlayer(
 
   let playing = true;
   const startTime = performance.now();
-  const durationMs = 3200;
+  const durationMs = Math.min(10000, Math.max(1500, options.durationMs || 5000));
   let reqId: number;
 
   const loop = (now: number) => {

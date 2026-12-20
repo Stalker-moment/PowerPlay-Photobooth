@@ -218,9 +218,9 @@ export default function QuickFaceScanModal({
               </p>
             </div>
           </div>
-          <button
+          <button type="button" aria-label={t('Close')}
             onClick={onClose}
-            className="p-1 rounded-xs text-ink-muted hover:text-ink hover:bg-paper transition-colors"
+            className="cam-icon-button p-1 rounded-xs text-ink-muted hover:text-ink hover:bg-paper transition-colors"
           >
             <X className="w-4 h-4" />
           </button>

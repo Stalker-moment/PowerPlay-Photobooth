@@ -1,23 +1,47 @@
 'use client';
+import '../claim.css';
 
-import React, { useState, useEffect, Suspense } from 'react';
+import React, { useState, useEffect, Suspense, use } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import {
   Download, Sparkles, CheckCircle2, ShieldCheck, User, Phone, Mail,
   Film, Image as ImageIcon, Camera, ArrowRight, ExternalLink, AlertCircle,
-  FileArchive, RefreshCw, Check, Share2, Smartphone, Volume2, VolumeX
+  FileArchive, RefreshCw, Check, Share2, Smartphone, Volume2, VolumeX,
+  QrCode, LogIn, UserPlus, Palette, Layers, Printer, Copy, ChevronDown,
+  ChevronLeft, ChevronRight, LayoutGrid, Send, X, Info
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { useLanguage } from '../../../components/LanguageProvider';
 import LanguageSwitcher from '../../../components/LanguageSwitcher';
+import PowerPlayBrandLogo from '../../../components/PowerPlayBrandLogo';
+import StudioLoader from '../../../components/StudioLoader';
 import { resolveFilterCss } from '../../../lib/photobooth/designs';
+import {
+  STORY_TEMPLATES,
+  StoryTemplateId,
+  generatePowerPlayStoryPoster,
+} from '../../../lib/photobooth/storyTemplates';
+import {
+  PHOTOCARD_TEMPLATES,
+  PhotocardTemplateId,
+  generatePowerPlayPhotocard,
+} from '../../../lib/photobooth/photocardTemplates';
+import {
+  PHOTO_OVERLAYS,
+  PhotoOverlayId,
+  renderPhotoWithOverlay,
+} from '../../../lib/photobooth/photoOverlays';
+import { saveClaimedSession } from '../../../lib/photobooth/claimedSessionsStore';
 import {
   getBoothSession,
   unlockBoothSession,
+  sendBoothSessionEmail,
   getBoothSessionDownloadAllUrl,
+  getCurrentUser,
   BoothSessionDetail,
   BoothSessionLead,
+  User as AuthUser,
 } from '../../../lib/api';
 
 function getDownloadUrl(url?: string | null): string {
@@ -26,114 +50,41 @@ function getDownloadUrl(url?: string | null): string {
   return url.includes('?') ? `${url}&download=1` : `${url}?download=1`;
 }
 
-async function generateStoryPoster(stripUrl: string, eventTitle?: string, dateStr?: string): Promise<string> {
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => {
-      try {
-        const canvas = document.createElement('canvas');
-        canvas.width = 1080;
-        canvas.height = 1920;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return resolve(stripUrl);
-
-        // 1. Background gradient matching PowerPlay Navy and Soft Cream
-        const grad = ctx.createLinearGradient(0, 0, 0, 1920);
-        grad.addColorStop(0, '#111B27');
-        grad.addColorStop(0.5, '#233958');
-        grad.addColorStop(1, '#0e1824');
-        ctx.fillStyle = grad;
-        ctx.fillRect(0, 0, 1080, 1920);
-
-        // Subtle decorative pattern grid
-        ctx.strokeStyle = 'rgba(255, 207, 54, 0.08)';
-        ctx.lineWidth = 1;
-        for (let x = 40; x < 1080; x += 40) {
-          ctx.beginPath();
-          ctx.moveTo(x, 0);
-          ctx.lineTo(x, 1920);
-          ctx.stroke();
-        }
-        for (let y = 40; y < 1920; y += 40) {
-          ctx.beginPath();
-          ctx.moveTo(0, y);
-          ctx.lineTo(1080, y);
-          ctx.stroke();
-        }
-
-        // 2. Top Header Branding
-        ctx.save();
-        // CAM. pill
-        ctx.fillStyle = '#FFCF36';
-        ctx.beginPath();
-        if (typeof (ctx as any).roundRect === 'function') {
-          (ctx as any).roundRect(1080 / 2 - 90, 80, 180, 52, 26);
-        } else {
-          ctx.rect(1080 / 2 - 90, 80, 180, 52);
-        }
-        ctx.fill();
-        ctx.fillStyle = '#233958';
-        ctx.font = '900 24px monospace';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText('CAM. PHOTO', 1080 / 2, 80 + 26);
-
-        // Event Title
-        ctx.fillStyle = '#FFFFFF';
-        ctx.font = 'bold 36px sans-serif';
-        ctx.fillText(eventTitle || 'POWERPLAY 3.0', 1080 / 2, 175);
-
-        if (dateStr) {
-          ctx.fillStyle = '#FFCF36';
-          ctx.font = '500 22px sans-serif';
-          ctx.fillText(dateStr, 1080 / 2, 220);
-        }
-        ctx.restore();
-
-        // 3. Draw Centered Strip with Realistic Drop Shadow
-        const stripAspect = img.naturalWidth / img.naturalHeight;
-        const targetH = 1420;
-        const targetW = targetH * stripAspect;
-        const posX = (1080 - targetW) / 2;
-        const posY = 265;
-
-        ctx.save();
-        ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
-        ctx.shadowBlur = 45;
-        ctx.shadowOffsetY = 25;
-        ctx.drawImage(img, posX, posY, targetW, targetH);
-        ctx.restore();
-
-        // 4. Bottom Footer
-        ctx.save();
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.6)';
-        ctx.font = 'bold 20px monospace';
-        ctx.textAlign = 'center';
-        ctx.fillText('✦ CAPTURE AT MOMENT · INSTAGRAM STORY READY ✦', 1080 / 2, 1860);
-        ctx.restore();
-
-        resolve(canvas.toDataURL('image/jpeg', 0.96));
-      } catch (err) {
-        console.warn('Canvas story generation error fallback:', err);
-        resolve(stripUrl);
-      }
-    };
-    img.onerror = () => resolve(stripUrl);
-    img.src = stripUrl;
-  });
-}
-
 function ClaimPortalContent({ token }: { token: string }) {
   const { language } = useLanguage();
 
   const [loading, setLoading] = useState(true);
   const [sessionDetail, setSessionDetail] = useState<BoothSessionDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [activeMediaTab, setActiveMediaTab] = useState<'animated' | 'strip' | 'takes' | 'story'>('animated');
+  const [activeMediaTab, setActiveMediaTab] = useState<'animated' | 'strip' | 'takes' | 'photocard' | 'story'>('strip');
   const [animationFormat, setAnimationFormat] = useState<'video' | 'gif'>('video');
   const [filterMode, setFilterMode] = useState<'filtered' | 'original'>('filtered');
+  const [storyTemplateId, setStoryTemplateId] = useState<StoryTemplateId>('torn-paper');
+  const [storyCustomTag, setStoryCustomTag] = useState('');
   const [storyImageUrl, setStoryImageUrl] = useState<string | null>(null);
+  const [storyGenerating, setStoryGenerating] = useState(false);
+
+  // Photocard Art 4R Studio state
+  const [photocardTemplateId, setPhotocardTemplateId] = useState<PhotocardTemplateId>('vintage-newspaper');
+  const [photocardHeadline, setPhotocardHeadline] = useState('');
+  const [photocardImageUrl, setPhotocardImageUrl] = useState<string | null>(null);
+  const [photocardGenerating, setPhotocardGenerating] = useState(false);
+
+  // Individual Raw Photo Carousel + Live Overlay Compositor state
+  const [activeTakeIndex, setActiveTakeIndex] = useState(0);
+  const [activeOverlayId, setActiveOverlayId] = useState<PhotoOverlayId>('none');
+  const [overlaidTakeUrl, setOverlaidTakeUrl] = useState<string | null>(null);
+  const [overlayGenerating, setOverlayGenerating] = useState(false);
+
+  // Portapic-inspired Utility Cards & Email Delivery Modal state
+  const [copiedPrintCode, setCopiedPrintCode] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [emailModalOpen, setEmailModalOpen] = useState(false);
+  const [deliveryEmail, setDeliveryEmail] = useState('');
+  const [emailSending, setEmailSending] = useState(false);
+  const [emailFeedback, setEmailFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
+
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
 
   // Form State
   const [name, setName] = useState('');
@@ -142,6 +93,27 @@ function ClaimPortalContent({ token }: { token: string }) {
   const [gender, setGender] = useState<'Laki-laki' | 'Perempuan'>('Laki-laki');
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+
+  // Check authenticated user and auto-fill unlock form if available
+  useEffect(() => {
+    getCurrentUser()
+      .then((u) => {
+        if (u) {
+          setCurrentUser(u);
+          setName((prev) => prev || u.name || '');
+          setEmail((prev) => prev || u.email || '');
+          if (u.phoneNumber) {
+            setPhone((prev) => prev || u.phoneNumber || '');
+          }
+          if (u.gender === 'FEMALE') {
+            setGender('Perempuan');
+          } else if (u.gender === 'MALE') {
+            setGender('Laki-laki');
+          }
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   // Fetch session details on mount
   useEffect(() => {
@@ -161,7 +133,9 @@ function ClaimPortalContent({ token }: { token: string }) {
           setSessionDetail(detail);
           setLoading(false);
           if (detail?.files) {
-            if (detail.files.webmUrl) {
+            if (detail.files.stripUrl) {
+              setActiveMediaTab('strip');
+            } else if (detail.files.webmUrl) {
               setAnimationFormat('video');
               setActiveMediaTab('animated');
             } else if (detail.files.gifUrl) {
@@ -186,41 +160,6 @@ function ClaimPortalContent({ token }: { token: string }) {
       active = false;
     };
   }, [token]);
-
-  // Auto-poll when upload is pending in background from kiosk
-  useEffect(() => {
-    if (!token || !sessionDetail) return;
-    const isPending =
-      sessionDetail.uploadStatus === 'PENDING_MEDIA' ||
-      (!sessionDetail.isMediaReady && !sessionDetail.files?.stripUrl);
-    if (!isPending) return;
-
-    const interval = setInterval(async () => {
-      try {
-        const latest = await getBoothSession(token);
-        if (latest && (latest.uploadStatus === 'COMPLETED' || latest.isMediaReady || latest.files?.stripUrl)) {
-          setSessionDetail(latest);
-          if (latest.files) {
-            if (latest.files.webmUrl) {
-              setAnimationFormat('video');
-              setActiveMediaTab('animated');
-            } else if (latest.files.gifUrl) {
-              setAnimationFormat('gif');
-              setActiveMediaTab('animated');
-            } else if (latest.files.stripUrl) {
-              setActiveMediaTab('strip');
-            } else {
-              setActiveMediaTab('takes');
-            }
-          }
-        }
-      } catch (err) {
-        // network glitch, ignore and retry next interval
-      }
-    }, 3000);
-
-    return () => clearInterval(interval);
-  }, [token, sessionDetail?.uploadStatus, sessionDetail?.isMediaReady, sessionDetail?.files?.stripUrl]);
 
   const handleUnlockSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -309,9 +248,6 @@ function ClaimPortalContent({ token }: { token: string }) {
   const lead = sessionDetail?.lead;
   const files = sessionDetail?.files;
   const downloadAllUrl = sessionDetail?.downloadAllUrl;
-  const isPendingUpload =
-    sessionDetail?.uploadStatus === 'PENDING_MEDIA' ||
-    (!sessionDetail?.isMediaReady && !files?.stripUrl);
 
   const hasOriginal = Boolean(
     files?.originalStripUrl ||
@@ -330,860 +266,1699 @@ function ClaimPortalContent({ token }: { token: string }) {
     ? files.rawVideosFiltered
     : (files?.rawVideos || []);
 
-  // Generate Story 9:16 poster lazily only when user accesses the Story tab
-  // (Declared unconditionally before any return statements to satisfy React Rules of Hooks)
+  // Persist session in local device claim history whenever loaded or unlocked
+  useEffect(() => {
+    if (!token || !sessionDetail) return;
+    saveClaimedSession({
+      token,
+      sessionId: sessionDetail.sessionId,
+      eventTitle: sessionDetail.event?.title || 'PowerPlay 3.0 Photobooth',
+      eventSlug: sessionDetail.event?.slug,
+      eventDate: sessionDetail.event?.date || null,
+      isUnlocked: Boolean(sessionDetail.isUnlocked),
+      stripUrl: sessionDetail.files?.stripUrl || null,
+    });
+  }, [token, sessionDetail]);
+
+  // Generate Story 9:16 poster lazily only when user accesses the Story tab or switches template
   useEffect(() => {
     if (activeMediaTab === 'story' && activeStripUrl) {
-      const dateText = event?.date
-        ? new Date(event.date).toLocaleDateString(language === 'id' ? 'id-ID' : 'en-GB', { day: 'numeric', month: 'long', year: 'numeric' })
-        : undefined;
-      generateStoryPoster(activeStripUrl, event?.title, dateText)
-        .then((url) => setStoryImageUrl(url))
-        .catch((e) => console.warn('Could not generate story poster:', e));
+      let cancelled = false;
+      setStoryGenerating(true);
+      const timer = window.setTimeout(() => {
+        let dateText: string | undefined = undefined;
+        if (event?.date) {
+          try {
+            const d = new Date(event.date);
+            if (!isNaN(d.getTime())) {
+              dateText = d.toLocaleDateString(language === 'id' ? 'id-ID' : 'en-GB', {
+                day: 'numeric',
+                month: 'long',
+                year: 'numeric',
+              });
+            }
+          } catch {}
+        }
+        generatePowerPlayStoryPoster({
+          templateId: storyTemplateId,
+          stripUrl: activeStripUrl,
+          rawStills: activeRawStills,
+          eventTitle: event?.title,
+          eventLocation: event?.location || undefined,
+          dateStr: dateText,
+          leadName: lead?.name,
+          customTag: storyCustomTag.trim() || undefined,
+        })
+          .then((url) => {
+            if (!cancelled) {
+              setStoryImageUrl(url);
+              setStoryGenerating(false);
+            }
+          })
+          .catch((e) => {
+            console.warn('Could not generate story poster:', e);
+            if (!cancelled) setStoryGenerating(false);
+          });
+      }, storyCustomTag ? 220 : 0);
+      return () => {
+        cancelled = true;
+        window.clearTimeout(timer);
+      };
     }
-  }, [activeMediaTab, activeStripUrl, event?.title, event?.date, language]);
+  }, [activeMediaTab, activeStripUrl, activeRawStills, storyTemplateId, storyCustomTag, event?.title, event?.location, event?.date, lead?.name, language]);
+
+  const handleShareStoryImage = async () => {
+    if (!storyImageUrl) return;
+    try {
+      if (typeof navigator !== 'undefined' && navigator.share) {
+        const res = await fetch(storyImageUrl);
+        const blob = await res.blob();
+        const file = new File([blob], `powerplay-story-${storyTemplateId}.jpg`, { type: 'image/jpeg' });
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({
+            title: `${event?.title || 'PowerPlay 3.0'} · IG Story`,
+            text: 'Jepret bareng di PowerPlay 3.0 × CAM.!',
+            files: [file],
+          });
+          return;
+        }
+      }
+    } catch {}
+    handleShareSession();
+  };
+
+  // Generate 4R Photocard Art (1200×1800) when Photocard tab is active
+  useEffect(() => {
+    if (activeMediaTab === 'photocard' && activeStripUrl) {
+      let cancelled = false;
+      setPhotocardGenerating(true);
+      const timer = window.setTimeout(() => {
+        let dateText: string | undefined = undefined;
+        if (event?.date) {
+          try {
+            const d = new Date(event.date);
+            if (!isNaN(d.getTime())) {
+              dateText = d.toLocaleDateString(language === 'id' ? 'id-ID' : 'en-GB', {
+                day: 'numeric',
+                month: 'long',
+                year: 'numeric',
+              });
+            }
+          } catch {}
+        }
+        generatePowerPlayPhotocard({
+          templateId: photocardTemplateId,
+          stripUrl: activeStripUrl,
+          rawStills: activeRawStills,
+          eventTitle: event?.title,
+          dateStr: dateText,
+          customHeadline: photocardHeadline.trim() || undefined,
+        })
+          .then((url) => {
+            if (!cancelled) {
+              setPhotocardImageUrl(url);
+              setPhotocardGenerating(false);
+            }
+          })
+          .catch((e) => {
+            console.warn('Could not generate photocard art:', e);
+            if (!cancelled) setPhotocardGenerating(false);
+          });
+      }, photocardHeadline ? 220 : 0);
+      return () => {
+        cancelled = true;
+        window.clearTimeout(timer);
+      };
+    }
+  }, [activeMediaTab, activeStripUrl, activeRawStills, photocardTemplateId, photocardHeadline, event?.title, event?.date, language]);
+
+  // Composite live decorative overlay onto selected individual raw photo in Satuan tab
+  useEffect(() => {
+    if (activeMediaTab !== 'takes' || activeRawStills.length === 0) return;
+    const safeIdx = Math.min(activeTakeIndex, activeRawStills.length - 1);
+    const currentPhoto = activeRawStills[safeIdx];
+    if (!currentPhoto) return;
+
+    if (activeOverlayId === 'none') {
+      setOverlaidTakeUrl(currentPhoto);
+      setOverlayGenerating(false);
+      return;
+    }
+
+    let cancelled = false;
+    setOverlayGenerating(true);
+    renderPhotoWithOverlay(currentPhoto, activeOverlayId)
+      .then((url) => {
+        if (!cancelled) {
+          setOverlaidTakeUrl(url);
+          setOverlayGenerating(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setOverlaidTakeUrl(currentPhoto);
+          setOverlayGenerating(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeMediaTab, activeRawStills, activeTakeIndex, activeOverlayId]);
+
+  const handleSharePhotocard = async () => {
+    if (!photocardImageUrl) return;
+    try {
+      if (typeof navigator !== 'undefined' && navigator.share) {
+        const res = await fetch(photocardImageUrl);
+        const blob = await res.blob();
+        const file = new File([blob], `powerplay-photocard-${photocardTemplateId}.jpg`, { type: 'image/jpeg' });
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({
+            title: `${event?.title || 'PowerPlay 3.0'} · Photocard 4R`,
+            text: 'Photocard koleksi dari PowerPlay 3.0 × CAM.!',
+            files: [file],
+          });
+          return;
+        }
+      }
+    } catch {}
+    handleShareSession();
+  };
+
+  const printCodeRaw = (token || '').replace(/[^a-zA-Z0-9]/g, '').slice(0, 8).toUpperCase() || 'PP30LIVE';
+  const printCodeFormatted = `PP-${printCodeRaw}`;
+
+  const handleCopyPrintCode = async () => {
+    try {
+      await navigator.clipboard.writeText(printCodeFormatted);
+      setCopiedPrintCode(true);
+      setTimeout(() => setCopiedPrintCode(false), 2200);
+    } catch {}
+  };
+
+  const handleSendEmailSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!deliveryEmail.trim()) return;
+    setEmailSending(true);
+    setEmailFeedback(null);
+    try {
+      const res = await sendBoothSessionEmail(token, deliveryEmail.trim());
+      setEmailFeedback({ ok: true, msg: res.message || `Tautan berhasil dikirim ke ${deliveryEmail.trim()}.` });
+    } catch (err: any) {
+      setEmailFeedback({ ok: false, msg: err?.message || 'Gagal mengirim tautan ke email.' });
+    } finally {
+      setEmailSending(false);
+    }
+  };
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-[#FFF5DC] flex flex-col items-center justify-center p-4">
-        <div className="w-12 h-12 rounded-full border-4 border-[#233958] border-t-transparent animate-spin mb-4" />
-        <h2 className="text-base font-black text-[#233958]">Memuat galeri foto Anda…</h2>
-        <p className="text-xs font-bold text-[#233958]/70 mt-1">Menghubungkan ke sesi photobooth</p>
-      </div>
+      <StudioLoader
+        variant="fullscreen"
+        label={language === 'id' ? 'Memuat galeri foto Anda…' : 'Loading your photo gallery…'}
+        caption={language === 'id' ? 'Menghubungkan ke sesi photobooth' : 'Connecting to your photobooth session'}
+      />
     );
   }
 
   if (error || !sessionDetail) {
+    const isNetworkErr = Boolean(error && /failed to fetch|networkerror|network request failed/i.test(error));
+    const displayError = isNetworkErr
+      ? (language === 'id'
+          ? 'Gagal terhubung ke server galeri. Pastikan server API aktif lalu klik "Muat Ulang".'
+          : 'Could not reach the gallery server. Please ensure the API server is running and click "Retry".')
+      : (error || (language === 'id'
+          ? 'Sesi foto tidak ditemukan atau sudah melewati batas waktu retensi penyimpanan.'
+          : 'Photo session not found or storage retention period has expired.'));
+
     return (
-      <div className="min-h-screen bg-[#FFF5DC] flex flex-col items-center justify-center p-4">
-        <div className="max-w-md w-full bg-white rounded-2xl border-2 sm:border-3 border-[#233958] p-6 text-center shadow-[6px_6px_0_#233958]">
-          <div className="w-12 h-12 rounded-full bg-red-100 border-2 border-red-500 text-red-600 flex items-center justify-center mx-auto mb-3">
-            <AlertCircle className="w-6 h-6" />
+      <div className="pp-claim min-h-screen bg-[#FAF7F0] text-[#2B2B2B] flex flex-col">
+        <header className="studio-nav event-header">
+          <div className="studio-nav-inner">
+            <PowerPlayBrandLogo
+              href="/"
+              badge="KLAIM FOTO"
+              subtitle={language === 'id' ? 'Galeri Sesi Photobooth' : 'Photobooth Session Vault'}
+            />
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                href="/c"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#2B2B2B]/12 bg-white hover:bg-[#FAF7F0] text-[#2B2B2B] text-xs font-semibold transition-colors"
+              >
+                <QrCode className="w-3.5 h-3.5 text-[#D12730] shrink-0" />
+                <span>{language === 'id' ? 'Kode Lain' : 'Another Code'}</span>
+              </Link>
+              <Link
+                href="/events"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#2B2B2B]/12 bg-white hover:bg-[#FAF7F0] text-[#2B2B2B] text-xs font-semibold transition-colors"
+              >
+                <Layers className="w-3.5 h-3.5 text-[#425D9A] shrink-0" />
+                <span>{language === 'id' ? 'Galeri Acara' : 'Events'}</span>
+              </Link>
+              <LanguageSwitcher />
+            </div>
           </div>
-          <h2 className="text-lg font-black text-[#233958]">Tautan Tidak Dapat Dibuka</h2>
-          <p className="text-xs font-bold text-gray-600 mt-2 leading-relaxed">
-            {error || 'Sesi foto tidak ditemukan atau sudah melewati batas waktu retensi penyimpanan.'}
-          </p>
-          <Link
-            href="/"
-            className="mt-5 inline-flex items-center justify-center px-5 py-2.5 rounded-xl border-2 border-[#233958] bg-[#233958] text-white text-xs font-black uppercase tracking-wider hover:bg-[#1a2b40] shadow-[2px_2px_0_#233958] transition-all"
-          >
-            Kembali ke Beranda
-          </Link>
-        </div>
+        </header>
+
+        <main className="flex-1 flex items-center justify-center p-4 sm:p-6">
+          <div className="max-w-md w-full bg-white rounded-3xl border border-[#2B2B2B]/10 shadow-[0_18px_40px_-20px_rgba(24,34,52,0.14)] overflow-hidden text-center">
+            <div className="pp-palette-bar" aria-hidden="true" />
+            <div className="p-7 sm:p-8">
+              <div className="w-14 h-14 rounded-2xl bg-red-50 text-[#D12730] flex items-center justify-center mx-auto mb-4">
+                <AlertCircle className="w-7 h-7" />
+              </div>
+              <h2 className="font-display text-xl font-extrabold text-[#1E2D4D]">
+                {language === 'id' ? 'Tautan Tidak Dapat Dibuka' : 'Link Could Not Be Opened'}
+              </h2>
+              <p className="text-sm text-[#5C6573] mt-2.5 leading-relaxed">
+                {displayError}
+              </p>
+              <div className="mt-6 flex flex-col sm:flex-row items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => window.location.reload()}
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#425D9A] hover:bg-[#354C82] text-white text-sm font-semibold transition-colors cursor-pointer shadow-xs"
+                >
+                  <RefreshCw className="w-4 h-4" />
+                  <span>{language === 'id' ? 'Muat Ulang' : 'Retry'}</span>
+                </button>
+                <Link
+                  href="/c"
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-xl border border-[#2B2B2B]/14 bg-white hover:bg-[#FAF7F0] text-[#2B2B2B] text-sm font-semibold transition-colors"
+                >
+                  <QrCode className="w-4 h-4 text-[#D12730]" />
+                  <span>{language === 'id' ? 'Klaim Kode Lain' : 'Try Another Code'}</span>
+                </Link>
+              </div>
+            </div>
+          </div>
+        </main>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-[#FFF5DC] text-[#233958] flex flex-col">
-      {/* Powerplay Branded Header Bar */}
-      <header className="h-14 shrink-0 px-4 sm:px-6 flex items-center justify-between border-b-2 border-[#233958] bg-[#FFCF36] shadow-xs sticky top-0 z-40">
-        <div className="flex items-center gap-3">
-          <Link href="/" className="flex items-center gap-2 group">
-            <span className="w-8 h-8 rounded-lg bg-[#233958] text-[#FFCF36] font-mono text-sm font-black flex items-center justify-center tracking-tighter shadow-[1px_1px_0_#233958]">
-              CAM.
-            </span>
-            <div>
-              <h1 className="text-xs sm:text-sm font-black tracking-tight uppercase text-[#233958] leading-none">
-                Powerplay 3.0 · Claim
-              </h1>
-              <span className="block text-[9px] sm:text-[10px] font-bold text-[#233958]/80 leading-tight mt-0.5">
-                {language === 'id' ? 'Galeri Sesi Photobooth' : 'Photobooth Session Vault'}
-              </span>
-            </div>
-          </Link>
-        </div>
+    <div data-unlocked={isUnlocked} className="pp-claim min-h-screen bg-[#FAF7F0] text-[#2B2B2B] flex flex-col">
+      {/* Clean Frosted Claim Header */}
+      <header className="studio-nav event-header">
+        <div className="studio-nav-inner">
+          <PowerPlayBrandLogo
+            href="/"
+            badge="KLAIM FOTO"
+            subtitle={language === 'id' ? 'Galeri Sesi Photobooth' : 'Photobooth Session Vault'}
+          />
 
-        <div className="flex items-center gap-3">
-          <LanguageSwitcher />
-          {event && (
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <Link
-              href={`/events/${event.slug}`}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border-2 border-[#233958] bg-white text-[#233958] hover:bg-[#FFFDF7] text-xs font-bold transition-all shadow-[2px_2px_0_#233958]"
-              title="Lihat seluruh galeri acara"
+              href="/c"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl border border-[#2B2B2B]/12 bg-white hover:bg-[#FAF7F0] text-[#2B2B2B] text-xs font-semibold transition-colors"
+              title={language === 'id' ? 'Masukkan kode klaim sesi lain' : 'Enter another claim code'}
             >
-              <span className="truncate max-w-[120px] sm:max-w-xs">{event.title}</span>
-              <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+              <QrCode className="w-3.5 h-3.5 text-[#D12730] shrink-0" />
+              <span className="hidden md:inline">{language === 'id' ? 'Klaim Kode' : 'Claim Code'}</span>
             </Link>
-          )}
+
+            <Link
+              href={event ? `/events/${event.slug}` : '/events'}
+              className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#2B2B2B]/12 bg-white hover:bg-[#FAF7F0] text-[#2B2B2B] text-xs font-semibold transition-colors"
+              title={language === 'id' ? 'Lihat seluruh galeri acara' : 'Browse event gallery'}
+            >
+              <Layers className="w-3.5 h-3.5 text-[#425D9A] shrink-0" />
+              <span className="truncate max-w-[160px]">
+                {event ? event.title : (language === 'id' ? 'Galeri Acara' : 'Events')}
+              </span>
+            </Link>
+
+            {currentUser ? (
+              <Link
+                href="/profile"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#425D9A] hover:bg-[#354C82] text-white text-xs font-semibold transition-colors"
+                title={language === 'id' ? 'Buka Profil & Riwayat Klaim' : 'Open Profile & Claim History'}
+              >
+                <User className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate max-w-[100px]">{currentUser.name.split(' ')[0]}</span>
+              </Link>
+            ) : (
+              <div className="inline-flex items-center gap-1.5">
+                <Link
+                  href={`/login?redirect=${encodeURIComponent(`/c/${token}`)}`}
+                  className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-[#2B2B2B]/12 bg-white hover:bg-[#FAF7F0] text-[#2B2B2B] text-xs font-semibold transition-colors"
+                >
+                  <LogIn className="w-3.5 h-3.5 shrink-0" />
+                  <span>{language === 'id' ? 'Masuk' : 'Sign In'}</span>
+                </Link>
+                <Link
+                  href={`/register?redirect=${encodeURIComponent(`/c/${token}`)}`}
+                  className="hidden sm:inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-[#425D9A] hover:bg-[#354C82] text-white text-xs font-semibold transition-colors"
+                >
+                  <UserPlus className="w-3.5 h-3.5 shrink-0" />
+                  <span>{language === 'id' ? 'Daftar' : 'Register'}</span>
+                </Link>
+              </div>
+            )}
+
+            <LanguageSwitcher />
+          </div>
         </div>
       </header>
 
-      {/* Main Content Container */}
-      <main className="flex-1 max-w-4xl w-full mx-auto p-4 sm:p-6 md:p-8 space-y-6">
-        {/* Master Photobooth Vault Ticket */}
-        <section className="bg-white rounded-3xl border-2 sm:border-3 border-[#233958] shadow-[7px_7px_0_#233958] overflow-hidden">
-          
-          {/* Ticket Header Banner (Navy & Gold Studio Accent) */}
-          <div className="bg-[#233958] text-white p-6 sm:p-7 border-b-2 border-[#233958] flex flex-col md:flex-row items-center justify-between gap-6">
-            <div className="flex flex-col sm:flex-row items-center gap-4 text-center sm:text-left">
-              {event?.coverUrl ? (
-                <img
-                  src={event.coverUrl}
-                  alt={event.title}
-                  className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl object-cover border-2 border-white/40 shadow-md shrink-0"
-                />
-              ) : (
-                <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-xl bg-[#FFCF36] text-[#233958] border-2 border-[#233958] shadow-[3px_3px_0_#000] flex items-center justify-center font-black text-2xl shrink-0">
-                  📸
-                </div>
-              )}
+      {/* Main Content */}
+      <main className="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-6 py-7 sm:py-9 space-y-6">
+        <aside className="bg-white rounded-2xl border border-[#2B2B2B]/10 p-4 sm:p-5 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <strong className="font-display text-sm sm:text-base font-bold text-[#1E2D4D] block">
+              {language === 'id' ? 'Kenangan lo, tinggal simpan.' : 'Your memories, ready to keep.'}
+            </strong>
+            <p className="text-xs text-[#5C6573] leading-relaxed">
+              {language === 'id'
+                ? '1. Lengkapi rincian pengambilan · 2. Pilih strip, foto, video, atau IG Story 9:16 · 3. Simpan ke ponsel Anda.'
+                : '1. Complete retrieval details · 2. Choose strip, photos, clips, or 9:16 Story · 3. Save to your phone.'}
+            </p>
+          </div>
+          <Link href="/help#claim" className="text-xs font-semibold text-[#425D9A] hover:text-[#D12730] whitespace-nowrap shrink-0">
+            {language === 'id' ? 'Panduan pengambilan →' : 'Retrieval guide →'}
+          </Link>
+        </aside>
 
-              <div>
-                <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 mb-1.5">
-                  <span className="inline-block px-3 py-0.5 rounded-full text-[10px] font-mono font-black bg-[#FFCF36] text-[#233958] uppercase tracking-wider shadow-2xs">
-                    EVENT PHOTOBOOTH VAULT
-                  </span>
-                  {isPendingUpload ? (
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-300 text-[#233958] text-[10px] font-mono font-black uppercase animate-pulse">
-                      <RefreshCw className="w-3 h-3 animate-spin" />
-                      <span>{language === 'id' ? 'Sinkronisasi Media Venue' : 'Syncing Venue Media'}</span>
+        {/* Master Unlocked Photobooth Vault */}
+        {isUnlocked && (
+          <section className="bg-white rounded-3xl border border-[#2B2B2B]/10 shadow-[0_18px_40px_-22px_rgba(24,34,52,0.14)] overflow-hidden">
+            <div className="pp-palette-bar" aria-hidden="true" />
+
+            {/* Royal Indigo-Purple Header Banner */}
+            <div className="bg-gradient-to-br from-[#1E2D4D] via-[#344C82] to-[#5B2C6F] text-white p-6 sm:p-8 flex flex-col md:flex-row items-center justify-between gap-6 relative overflow-hidden">
+              <img
+                src="/event/confetti-1.png"
+                alt=""
+                aria-hidden="true"
+                className="pointer-events-none select-none absolute top-3 right-6 w-14 opacity-25"
+              />
+              <div className="flex flex-col sm:flex-row items-center gap-4 text-center sm:text-left relative z-10">
+                {event?.coverUrl ? (
+                  <img
+                    src={event.coverUrl}
+                    alt={event.title}
+                    className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl object-cover border border-white/25 shadow-md shrink-0"
+                  />
+                ) : (
+                  <div className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-white/12 border border-white/20 flex items-center justify-center shrink-0">
+                    <Camera className="w-8 h-8 text-[#FFD100]" />
+                  </div>
+                )}
+
+                <div>
+                  <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 mb-1.5">
+                    <span className="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#FFD100] text-[#1E2D4D] uppercase tracking-wider">
+                      PowerPlay 3.0
                     </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-400 text-[#233958] text-[10px] font-mono font-black uppercase">
-                      <CheckCircle2 className="w-3 h-3" />
-                      <span>{language === 'id' ? 'Foto Siap Diakses' : 'Photos Ready'}</span>
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#3EC600]/20 border border-[#3EC600]/40 text-white text-[11px] font-semibold">
+                      <CheckCircle2 className="w-3 h-3 text-[#3EC600]" />
+                      <span>{language === 'id' ? 'Foto siap disimpan' : 'Ready to download'}</span>
                     </span>
+                  </div>
+
+                  <h1 className="font-display text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
+                    {isUnlocked && lead?.name ? `Halo, ${lead.name}!` : (event?.title || 'Event Photo Session')}
+                  </h1>
+
+                  <p className="text-xs text-white/80 mt-1 flex flex-wrap items-center justify-center sm:justify-start gap-2">
+                    <span>{event?.title}</span>
+                    {event?.date ? (
+                      <span>
+                        • {(() => {
+                          try {
+                            const d = new Date(event.date);
+                            return !isNaN(d.getTime())
+                              ? d.toLocaleDateString(language === 'id' ? 'id-ID' : 'en-GB', { day: 'numeric', month: 'long', year: 'numeric' })
+                              : '';
+                          } catch {
+                            return '';
+                          }
+                        })()}
+                      </span>
+                    ) : null}
+                    {event?.location ? <span>• {event.location}</span> : null}
+                  </p>
+                </div>
+              </div>
+
+              <div className="w-full md:w-auto flex flex-col sm:flex-row items-center gap-2.5 shrink-0 relative z-10">
+                <button
+                  type="button"
+                  onClick={handleShareSession}
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-white/25 bg-white/10 hover:bg-white/20 text-white text-xs sm:text-sm font-semibold transition-colors cursor-pointer"
+                  title="Bagikan ke WhatsApp atau Media Sosial"
+                >
+                  <Share2 className="w-4 h-4 text-[#FFD100]" />
+                  <span>{language === 'id' ? 'Bagikan' : 'Share'}</span>
+                </button>
+
+                {isUnlocked && downloadAllUrl ? (
+                  <a
+                    href={downloadAllUrl}
+                    download
+                    className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#FFD100] hover:bg-[#F2C600] text-[#1E2D4D] text-xs sm:text-sm font-bold shadow-xs transition-colors"
+                  >
+                    <FileArchive className="w-4 h-4" />
+                    <span>{language === 'id' ? 'Unduh Semua (ZIP)' : 'Download All (ZIP)'}</span>
+                  </a>
+                ) : null}
+              </div>
+            </div>
+
+            {/* Media Tabs & Controls */}
+            <div className="p-5 sm:p-7 bg-white space-y-6">
+              <div className="flex flex-col gap-3.5 pb-5 border-b border-[#2B2B2B]/8">
+                <div className="claim-media-tabs">
+                  {(files?.gifUrl || files?.webmUrl) && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveMediaTab('animated')}
+                      className={`gap-2 transition-colors cursor-pointer ${
+                        activeMediaTab === 'animated'
+                          ? 'bg-[#425D9A] text-white shadow-xs'
+                          : 'text-[#5C6573] hover:text-[#1E2D4D] hover:bg-white/70'
+                      }`}
+                    >
+                      <Film className="w-4 h-4" />
+                      <span>Video</span>
+                    </button>
+                  )}
+
+                  {files?.stripUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveMediaTab('strip')}
+                      className={`gap-2 transition-colors cursor-pointer ${
+                        activeMediaTab === 'strip'
+                          ? 'bg-[#425D9A] text-white shadow-xs'
+                          : 'text-[#5C6573] hover:text-[#1E2D4D] hover:bg-white/70'
+                      }`}
+                    >
+                      <ImageIcon className="w-4 h-4" />
+                      <span>{language === 'id' ? 'Photostrip' : 'Photo Strip'}</span>
+                    </button>
+                  )}
+
+                  {((files?.rawStills && files.rawStills.length > 0) || (files?.rawVideos && files.rawVideos.length > 0)) && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveMediaTab('takes')}
+                      className={`gap-2 transition-colors cursor-pointer ${
+                        activeMediaTab === 'takes'
+                          ? 'bg-[#425D9A] text-white shadow-xs'
+                          : 'text-[#5C6573] hover:text-[#1E2D4D] hover:bg-white/70'
+                      }`}
+                    >
+                      <Camera className="w-4 h-4" />
+                      <span>
+                        {language === 'id' ? 'Satuan' : 'Photos'} ({(files.rawStills?.length || 0) + (files.rawVideos?.length || 0)})
+                      </span>
+                    </button>
+                  )}
+
+                  {files?.stripUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveMediaTab('photocard')}
+                      className={`gap-2 transition-colors cursor-pointer ${
+                        activeMediaTab === 'photocard'
+                          ? 'bg-[#5B2C6F] text-white shadow-xs'
+                          : 'text-[#5C6573] hover:text-[#1E2D4D] hover:bg-white/70'
+                      }`}
+                    >
+                      <LayoutGrid className="w-4 h-4" />
+                      <span>Photocard 4R</span>
+                    </button>
+                  )}
+
+                  {files?.stripUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveMediaTab('story')}
+                      className={`gap-2 transition-colors cursor-pointer ${
+                        activeMediaTab === 'story'
+                          ? 'bg-[#D12730] text-white shadow-xs'
+                          : 'text-[#5C6573] hover:text-[#1E2D4D] hover:bg-white/70'
+                      }`}
+                    >
+                      <Smartphone className="w-4 h-4" />
+                      <span>Story 9:16</span>
+                    </button>
                   )}
                 </div>
 
-                <h1 className="text-xl sm:text-2xl font-black text-white tracking-tight">
-                  {isUnlocked && lead?.name ? `Halo, ${lead.name}! 🎉` : (event?.title || 'Event Photo Session')}
-                </h1>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  {hasOriginal ? (
+                    <div className="inline-flex items-center gap-1 p-1 bg-[#FAF7F0] rounded-xl border border-[#2B2B2B]/10">
+                      <button
+                        type="button"
+                        onClick={() => setFilterMode('filtered')}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                          filterMode === 'filtered'
+                            ? 'bg-[#1E2D4D] text-white'
+                            : 'text-[#5C6573] hover:text-[#1E2D4D]'
+                        }`}
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>{language === 'id' ? 'Dengan Filter' : 'Filtered'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setFilterMode('original')}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                          filterMode === 'original'
+                            ? 'bg-[#1E2D4D] text-white'
+                            : 'text-[#5C6573] hover:text-[#1E2D4D]'
+                        }`}
+                      >
+                        <Camera className="w-3.5 h-3.5" />
+                        <span>{language === 'id' ? 'Original' : 'Original'}</span>
+                      </button>
+                    </div>
+                  ) : <div />}
 
-                <p className="text-xs font-bold text-gray-200 mt-1 flex flex-wrap items-center justify-center sm:justify-start gap-2">
-                  <span>{event?.title}</span>
-                  {event?.date ? (
-                    <span>
-                      • {new Date(event.date).toLocaleDateString(language === 'id' ? 'id-ID' : 'en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}
-                    </span>
-                  ) : null}
-                  {event?.location ? <span>• {event.location}</span> : null}
-                </p>
-              </div>
-            </div>
-
-            {/* Quick Actions (Share & Master ZIP Download) */}
-            <div className="w-full md:w-auto flex flex-col sm:flex-row items-center gap-2.5 shrink-0">
-              <button
-                type="button"
-                onClick={handleShareSession}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl border-2 border-white/60 bg-white/10 hover:bg-white/20 text-white text-xs font-black uppercase tracking-wider transition-all"
-                title="Bagikan ke WhatsApp atau Media Sosial"
-              >
-                <Share2 className="w-4 h-4 text-[#FFCF36]" />
-                <span>{language === 'id' ? 'Bagikan Foto' : 'Share Photos'}</span>
-              </button>
-
-              {isUnlocked && downloadAllUrl ? (
-                <a
-                  href={downloadAllUrl}
-                  download
-                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl border-2 border-[#233958] bg-[#FFCF36] hover:bg-[#f5c123] text-[#233958] text-xs font-black uppercase tracking-wider shadow-[3px_3px_0_#000] hover:translate-y-[-1px] transition-all"
-                >
-                  <FileArchive className="w-4 h-4 text-[#233958]" />
-                  <span>{language === 'id' ? 'Unduh Semua (ZIP)' : 'Download All (ZIP)'}</span>
-                </a>
-              ) : null}
-            </div>
-          </div>
-
-          {/* Ticket Notch & Dashed Divider */}
-          <div className="relative border-b-2 border-dashed border-[#233958]/25 bg-[#FFF5DC] py-2 px-6 flex items-center justify-between text-[11px] font-mono font-bold text-[#233958]/70">
-            <span>✦ KONTEN DIGITAL TERVERIFIKASI</span>
-            <span>POWERPLAY 3.0 · CAM. ✦</span>
-          </div>
-
-          {/* Master Media Vault Body */}
-          <div className="p-5 sm:p-7 bg-white">
-            {isPendingUpload ? (
-              <div className="py-12 px-6 sm:px-10 text-center bg-[#FFFDF7] rounded-2xl border-2 sm:border-3 border-dashed border-[#233958]/30">
-                <div className="w-16 h-16 rounded-2xl bg-[#FFCF36] border-2 border-[#233958] flex items-center justify-center mx-auto mb-4 shadow-[3px_3px_0_#233958]">
-                  <RefreshCw className="w-8 h-8 text-[#233958] animate-spin" />
-                </div>
-                <h3 className="text-lg sm:text-xl font-black text-[#233958]">
-                  {language === 'id' ? 'Sesi Foto Terdaftar! Media Sedang Ditransmisikan' : 'Photo Session Registered! Syncing Media'}
-                </h3>
-                <p className="text-xs sm:text-sm font-bold text-[#233958]/80 max-w-lg mx-auto mt-2 leading-relaxed">
-                  {language === 'id'
-                    ? 'Bilik foto venue sedang mengunggah foto strip beresolusi tinggi, rekaman animasi 30 FPS, dan klip video live secara aman ke server. Halaman ini akan memuat seluruh media secara otomatis dalam beberapa saat.'
-                    : 'The venue photobooth is securely uploading your high-resolution strip, 30 FPS animated recording, and live video clips to the server. This page will update automatically once completed.'}
-                </p>
-                <div className="mt-6 inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white border-2 border-[#233958] text-xs font-mono font-bold shadow-[2px_2px_0_#233958]">
-                  <span className="w-2.5 h-2.5 rounded-full bg-amber-400 animate-ping" />
-                  <span>{language === 'id' ? 'Memeriksa berkas setiap 3 detik…' : 'Checking files every 3 seconds…'}</span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {activeMediaTab === 'animated' && activeWebmUrl && (
+                      <a
+                        href={getDownloadUrl(activeWebmUrl)}
+                        download={`cam-video-strip-${filterMode}.webm`}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#D12730] hover:bg-[#B81F28] text-white text-xs font-semibold transition-colors shadow-xs"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>{language === 'id' ? `Unduh Video (${filterMode === 'original' ? 'Original' : 'Filter'})` : `Download Video (${filterMode})`}</span>
+                      </a>
+                    )}
+                    {activeMediaTab === 'animated' && activeGifUrl && (
+                      <a
+                        href={getDownloadUrl(activeGifUrl)}
+                        download={`cam-animated-strip-${filterMode}.gif`}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#2B2B2B]/14 bg-white hover:bg-[#FAF7F0] text-[#2B2B2B] text-xs font-semibold transition-colors"
+                      >
+                        <Download className="w-3.5 h-3.5 text-[#425D9A]" />
+                        <span>{language === 'id' ? 'Unduh GIF' : 'Download GIF'}</span>
+                      </a>
+                    )}
+                    {activeMediaTab === 'strip' && activeStripUrl && (
+                      <a
+                        href={getDownloadUrl(activeStripUrl)}
+                        download={`cam-photo-strip-${filterMode}.png`}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#D12730] hover:bg-[#B81F28] text-white text-xs font-semibold transition-colors shadow-xs"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>{language === 'id' ? `Unduh Foto Strip (${filterMode === 'original' ? 'Original' : 'Filter'})` : `Download Strip (${filterMode})`}</span>
+                      </a>
+                    )}
+                  </div>
                 </div>
               </div>
-            ) : (
-              <>
-                {/* Navigation Tabs, Filter Mode Toggle & Actions */}
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b-2 border-[#233958]/15 mb-6">
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="flex items-center gap-1.5 p-1.5 bg-[#FFF5DC] rounded-xl border-2 border-[#233958] overflow-x-auto">
-                {(files?.gifUrl || files?.webmUrl) && (
-                  <button
-                    type="button"
-                    onClick={() => setActiveMediaTab('animated')}
-                    className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-black uppercase tracking-wider transition-all whitespace-nowrap ${
-                      activeMediaTab === 'animated'
-                        ? 'bg-[#233958] text-[#FFCF36] border-2 border-[#233958] shadow-[2px_2px_0_#233958]'
-                        : 'bg-white text-[#233958] hover:bg-[#FFCF36]/30 border border-[#233958]/30 font-bold'
-                    }`}
-                  >
-                    <Film className="w-3.5 h-3.5 text-[#FFCF36]" />
-                    <span>{language === 'id' ? 'Video Strip Gerak' : 'Moving Video Strip'}</span>
-                    <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
-                  </button>
-                )}
 
-                {files?.stripUrl && (
-                  <button
-                    type="button"
-                    onClick={() => setActiveMediaTab('strip')}
-                    className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-black uppercase tracking-wider transition-all whitespace-nowrap ${
-                      activeMediaTab === 'strip'
-                        ? 'bg-[#233958] text-[#FFCF36] border-2 border-[#233958] shadow-[2px_2px_0_#233958]'
-                        : 'bg-white text-[#233958] hover:bg-[#FFCF36]/30 border border-[#233958]/30 font-bold'
-                    }`}
-                  >
-                    <ImageIcon className="w-3.5 h-3.5 text-[#233958]" />
-                    <span>{language === 'id' ? 'Foto Strip Cetak (HD)' : 'Framed Print Strip'}</span>
-                  </button>
-                )}
-
-                {((files?.rawStills && files.rawStills.length > 0) || (files?.rawVideos && files.rawVideos.length > 0)) && (
-                  <button
-                    type="button"
-                    onClick={() => setActiveMediaTab('takes')}
-                    className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-black uppercase tracking-wider transition-all whitespace-nowrap ${
-                      activeMediaTab === 'takes'
-                        ? 'bg-[#233958] text-[#FFCF36] border-2 border-[#233958] shadow-[2px_2px_0_#233958]'
-                        : 'bg-white text-[#233958] hover:bg-[#FFCF36]/30 border border-[#233958]/30 font-bold'
-                    }`}
-                  >
-                    <Camera className="w-3.5 h-3.5 text-[#233958]" />
-                    <span>{language === 'id' ? 'Foto & Klip Satuan' : 'Individual Takes'} ({(files.rawStills?.length || 0) + (files.rawVideos?.length || 0)})</span>
-                  </button>
-                )}
-
-                {files?.stripUrl && (
-                  <button
-                    type="button"
-                    onClick={() => setActiveMediaTab('story')}
-                    className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-black uppercase tracking-wider transition-all whitespace-nowrap ${
-                      activeMediaTab === 'story'
-                        ? 'bg-[#233958] text-[#FFCF36] border-2 border-[#233958] shadow-[2px_2px_0_#233958]'
-                        : 'bg-white text-[#233958] hover:bg-[#FFCF36]/30 border border-[#233958]/30 font-bold'
-                    }`}
-                  >
-                    <Smartphone className="w-3.5 h-3.5 text-[#FFCF36]" />
-                    <span>{language === 'id' ? 'Format IG Story (9:16)' : 'Story Format (9:16)'}</span>
-                  </button>
-                )}
-              </div>
-
-              {/* Filter vs Clean Original Toggle (Shown if original version is available) */}
-              {hasOriginal && (
-                <div className="flex items-center gap-1 p-1 bg-[#FFF5DC] rounded-xl border-2 border-[#233958] shadow-xs">
-                  <button
-                    type="button"
-                    onClick={() => setFilterMode('filtered')}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black uppercase tracking-wider transition-all ${
-                      filterMode === 'filtered'
-                        ? 'bg-[#233958] text-[#FFCF36] border border-[#233958] shadow-xs'
-                        : 'bg-white text-[#233958] hover:bg-[#FFCF36]/30 font-bold'
-                    }`}
-                  >
-                    <Sparkles className="w-3.5 h-3.5 text-[#FFCF36]" />
-                    <span>{language === 'id' ? 'Dengan Filter' : 'Filtered'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFilterMode('original')}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black uppercase tracking-wider transition-all ${
-                      filterMode === 'original'
-                        ? 'bg-[#233958] text-[#FFCF36] border border-[#233958] shadow-xs'
-                        : 'bg-white text-[#233958] hover:bg-[#FFCF36]/30 font-bold'
-                    }`}
-                  >
-                    <Camera className="w-3.5 h-3.5 text-[#233958]" />
-                    <span>{language === 'id' ? 'Original (Warna Asli)' : 'Clean Original'}</span>
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {/* Quick Actions for Current Tab */}
-            <div className="flex flex-wrap items-center gap-2 self-end sm:self-auto">
-              {activeMediaTab === 'animated' && activeWebmUrl && (
-                <a
-                  href={getDownloadUrl(activeWebmUrl)}
-                  download={`cam-video-strip-${filterMode}.webm`}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border-2 border-[#233958] bg-[#FFCF36] hover:bg-[#f5c123] text-[#233958] text-xs font-black uppercase tracking-wider transition-all shadow-[2px_2px_0_#233958]"
-                >
-                  <Download className="w-3.5 h-3.5 text-[#233958]" />
-                  <span>{language === 'id' ? `Unduh Video (${filterMode === 'original' ? 'Original' : 'Filter'})` : `Download Video (${filterMode})`}</span>
-                </a>
-              )}
-              {activeMediaTab === 'animated' && activeGifUrl && (
-                <a
-                  href={getDownloadUrl(activeGifUrl)}
-                  download={`cam-animated-strip-${filterMode}.gif`}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border-2 border-[#233958] bg-white hover:bg-gray-50 text-[#233958] text-xs font-black uppercase tracking-wider transition-all shadow-[2px_2px_0_#233958]"
-                >
-                  <Download className="w-3.5 h-3.5 text-[#233958]" />
-                  <span>{language === 'id' ? `Unduh GIF (${filterMode === 'original' ? 'Original' : 'Filter'})` : `Download GIF (${filterMode})`}</span>
-                </a>
-              )}
-              {activeMediaTab === 'strip' && activeStripUrl && (
-                <a
-                  href={getDownloadUrl(activeStripUrl)}
-                  download={`cam-photo-strip-${filterMode}.png`}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border-2 border-[#233958] bg-[#FFCF36] hover:bg-[#f5c123] text-[#233958] text-xs font-black uppercase tracking-wider transition-all shadow-[2px_2px_0_#233958]"
-                >
-                  <Download className="w-3.5 h-3.5 text-[#233958]" />
-                  <span>{language === 'id' ? `Unduh Foto Strip (${filterMode === 'original' ? 'Original' : 'Filter'})` : `Download Strip (${filterMode})`}</span>
-                </a>
-              )}
-              {activeMediaTab === 'story' && storyImageUrl && (
-                <a
-                  href={storyImageUrl}
-                  download={`cam-story-9x16-${filterMode}.jpg`}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border-2 border-[#233958] bg-[#FFCF36] hover:bg-[#f5c123] text-[#233958] text-xs font-black uppercase tracking-wider transition-all shadow-[2px_2px_0_#233958]"
-                >
-                  <Download className="w-3.5 h-3.5 text-[#233958]" />
-                  <span>{language === 'id' ? `Unduh Story 9:16 (${filterMode === 'original' ? 'Original' : 'Filter'})` : `Download Story (${filterMode})`}</span>
-                </a>
-              )}
-            </div>
-          </div>
-
-          {/* Tab 1: Animated Strip Showcase */}
-          {activeMediaTab === 'animated' && (files?.gifUrl || files?.webmUrl) && (
-            <div className="flex flex-col items-center">
-              <div className="w-full bg-[#FFFDF7] rounded-xl p-6 sm:p-10 flex flex-col items-center justify-center relative min-h-[500px] border-2 border-[#233958] shadow-inner">
-                {/* Format Toggle Pill: Smooth Video vs Looping GIF */}
-                <div className="mb-4 flex flex-wrap items-center justify-center gap-2">
-                  <div className="inline-flex items-center p-1 rounded-full border-2 border-[#233958] bg-[#FFF5DC] shadow-xs">
+              {/* Tab 1: Animated Strip */}
+              {activeMediaTab === 'animated' && (files?.gifUrl || files?.webmUrl) && (
+                <div className="w-full bg-[#FAF7F0] rounded-2xl p-6 sm:p-9 flex flex-col items-center justify-center relative min-h-[460px] border border-[#2B2B2B]/8">
+                  <div className="mb-5 inline-flex items-center p-1 rounded-xl border border-[#2B2B2B]/10 bg-white shadow-2xs">
                     {files.webmUrl && (
                       <button
                         type="button"
                         onClick={() => setAnimationFormat('video')}
-                        className={`px-3 py-1 rounded-full text-xs font-mono font-black uppercase transition-all ${
-                          animationFormat === 'video'
-                            ? 'bg-[#233958] text-[#FFCF36] shadow-xs'
-                            : 'text-[#233958] hover:bg-black/5'
+                        className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                          animationFormat === 'video' ? 'bg-[#425D9A] text-white' : 'text-[#5C6573] hover:text-[#1E2D4D]'
                         }`}
                       >
-                        🎬 Video Strip (30 FPS Smooth)
+                        Video Strip (30 FPS)
                       </button>
                     )}
                     {files.gifUrl && (
                       <button
                         type="button"
                         onClick={() => setAnimationFormat('gif')}
-                        className={`px-3 py-1 rounded-full text-xs font-mono font-black uppercase transition-all ${
-                          animationFormat === 'gif'
-                            ? 'bg-[#233958] text-[#FFCF36] shadow-xs'
-                            : 'text-[#233958] hover:bg-black/5'
+                        className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                          animationFormat === 'gif' ? 'bg-[#425D9A] text-white' : 'text-[#5C6573] hover:text-[#1E2D4D]'
                         }`}
                       >
-                        🎞️ Animasi GIF (Loop)
+                        Animasi GIF
                       </button>
                     )}
                   </div>
+
+                  <div className="relative max-h-[68vh] flex items-center justify-center">
+                    {animationFormat === 'video' && activeWebmUrl ? (
+                      <video
+                        key={activeWebmUrl}
+                        src={activeWebmUrl}
+                        autoPlay loop muted playsInline controls
+                        className="max-h-[64vh] w-auto max-w-full object-contain rounded-xl shadow-[0_20px_40px_-14px_rgba(24,34,52,0.28)]"
+                      />
+                    ) : activeGifUrl ? (
+                      <img
+                        key={activeGifUrl}
+                        src={activeGifUrl}
+                        alt="Animated Live Strip"
+                        className="max-h-[64vh] w-auto max-w-full object-contain rounded-xl shadow-[0_20px_40px_-14px_rgba(24,34,52,0.28)]"
+                      />
+                    ) : activeWebmUrl ? (
+                      <video
+                        key={activeWebmUrl}
+                        src={activeWebmUrl}
+                        autoPlay loop muted playsInline controls
+                        className="max-h-[64vh] w-auto max-w-full object-contain rounded-xl shadow-[0_20px_40px_-14px_rgba(24,34,52,0.28)]"
+                      />
+                    ) : null}
+                  </div>
+
+                  <p className="text-xs text-[#5C6573] mt-5 text-center">
+                    {language === 'id'
+                      ? 'Video animasi 30 FPS mulus dengan warna alami siap dibagikan.'
+                      : 'Smooth 30 FPS synchronized live motion strip ready to share.'}
+                  </p>
                 </div>
+              )}
 
-                <div className="relative group max-h-[72vh] flex items-center justify-center">
-                  {animationFormat === 'video' && activeWebmUrl ? (
-                    <video
-                      key={activeWebmUrl}
-                      src={activeWebmUrl}
-                      autoPlay
-                      loop
-                      muted
-                      playsInline
-                      controls
-                      className="max-h-[68vh] w-auto max-w-full object-contain rounded-sm drop-shadow-[0_20px_40px_rgba(35,57,88,0.28)] border-2 border-[#233958]/20"
-                    />
-                  ) : activeGifUrl ? (
-                    <img
-                      key={activeGifUrl}
-                      src={activeGifUrl}
-                      alt="Animated Live Strip"
-                      className="max-h-[68vh] w-auto max-w-full object-contain rounded-sm drop-shadow-[0_20px_40px_rgba(35,57,88,0.28)] border-2 border-[#233958]/20 transition-transform duration-200 group-hover:scale-[1.01]"
-                    />
-                  ) : activeWebmUrl ? (
-                    <video
-                      key={activeWebmUrl}
-                      src={activeWebmUrl}
-                      autoPlay
-                      loop
-                      muted
-                      playsInline
-                      controls
-                      className="max-h-[68vh] w-auto max-w-full object-contain rounded-sm drop-shadow-[0_20px_40px_rgba(35,57,88,0.28)] border-2 border-[#233958]/20"
-                    />
-                  ) : null}
-                </div>
+              {/* Tab 2: Still Strip */}
+              {activeMediaTab === 'strip' && activeStripUrl && (
+                <div className="w-full bg-[#FAF7F0] rounded-2xl p-6 sm:p-9 flex flex-col items-center justify-center relative min-h-[460px] border border-[#2B2B2B]/8">
+                  <span className="mb-5 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white border border-[#2B2B2B]/10 text-[#425D9A] text-xs font-semibold shadow-2xs">
+                    <Sparkles className="w-3.5 h-3.5 text-[#D12730]" />
+                    <span>{filterMode === 'original' ? 'Warna Asli / Original' : 'Hasil Cetak Resmi (Filter)'}</span>
+                  </span>
 
-                <p className="text-[11px] font-bold text-[#233958]/70 mt-5 text-center font-mono">
-                  {language === 'id'
-                    ? '✦ Video animasi live motion strip bergerak mulus 30 FPS dengan warna TrueColor alami ✦'
-                    : '✦ Synchronized 30 FPS TrueColor live motion strip with natural fluid movement ✦'}
-                </p>
-              </div>
-            </div>
-          )}
-
-          {/* Tab 2: Still Strip Showcase */}
-          {activeMediaTab === 'strip' && activeStripUrl && (
-            <div className="flex flex-col items-center">
-              <div className="w-full bg-[#FFFDF7] rounded-xl p-6 sm:p-10 flex flex-col items-center justify-center relative min-h-[500px] border-2 border-[#233958] shadow-inner">
-                <div className="mb-4 inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border-2 border-[#233958] bg-[#FFCF36] text-[#233958] text-[11px] font-mono font-black shadow-[2px_2px_0_#233958]">
-                  <Sparkles className="w-3.5 h-3.5 text-[#233958]" />
-                  <span>HASIL CETAK RESMI ({filterMode === 'original' ? 'WARNA ASLI / CLEAN' : 'DENGAN FILTER'})</span>
-                </div>
-
-                <div className="relative group max-h-[72vh] flex items-center justify-center">
                   <img
                     key={activeStripUrl}
                     src={activeStripUrl}
+                    crossOrigin="anonymous"
                     alt="Framed Photo Strip"
-                    className="max-h-[68vh] w-auto max-w-full object-contain rounded-sm drop-shadow-[0_20px_40px_rgba(35,57,88,0.28)] border-2 border-[#233958]/20 transition-transform duration-200 group-hover:scale-[1.01]"
+                    className="max-h-[64vh] w-auto max-w-full object-contain rounded-lg shadow-[0_20px_42px_-14px_rgba(24,34,52,0.28)]"
                   />
-                </div>
 
-                <p className="text-[11px] font-bold text-[#233958]/70 mt-5 text-center font-mono">
-                  {language === 'id'
-                    ? '✦ Format cetak strip resolusi tinggi siap dipamerkan atau dibagikan ke media sosial ✦'
-                    : '✦ High definition photo strip ready for printing or social sharing ✦'}
-                </p>
-              </div>
-            </div>
-          )}
-
-          {/* Tab 3: Raw Takes & Clips */}
-          {activeMediaTab === 'takes' && (
-            <div className="space-y-6">
-              {activeRawStills.length > 0 && (
-                <div>
-                  <h4 className="text-xs font-black text-[#233958] uppercase tracking-wider mb-3 flex items-center gap-2">
-                    <Camera className="w-4 h-4 text-[#233958]" />
-                    <span>{language === 'id' ? 'Foto Satuan' : 'Raw Photos'} ({activeRawStills.length} Foto · {filterMode === 'original' ? 'Original' : 'Filter'})</span>
-                  </h4>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
-                    {activeRawStills.map((src, idx) => (
-                      <div
-                        key={idx}
-                        className="group relative rounded-xl border-2 border-[#233958] overflow-hidden bg-white flex flex-col justify-between shadow-[3px_3px_0_#233958] hover:shadow-[4px_4px_0_#233958] transition-all"
-                      >
-                        <div className="relative aspect-[4/3] w-full overflow-hidden bg-black/5">
-                          <img
-                            src={src}
-                            alt={`Raw Photo ${idx + 1}`}
-                            className="w-full h-full object-cover transition-transform group-hover:scale-105 duration-200"
-                          />
-                          <span className="absolute bottom-1.5 left-1.5 px-2 py-0.5 rounded-full bg-[#FFCF36] border border-[#233958] text-[#233958] text-[9px] font-mono font-black">
-                            Foto #{idx + 1}
-                          </span>
-                        </div>
-                        <div className="p-2.5 bg-white flex items-center justify-between border-t-2 border-[#233958]">
-                          <span className="text-[11px] font-mono font-black text-[#233958]">
-                            Pose {idx + 1}
-                          </span>
-                          <a
-                            href={getDownloadUrl(src)}
-                            download={`raw-photo-${idx + 1}-${filterMode}.png`}
-                            className="p-1.5 rounded-lg border-2 border-[#233958] bg-[#FFCF36] hover:bg-[#f5c123] text-[#233958] shadow-[1px_1px_0_#233958] transition-colors"
-                            title="Unduh foto HD ini"
-                          >
-                            <Download className="w-3.5 h-3.5" />
-                          </a>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
+                  <p className="text-xs text-[#5C6573] mt-5 text-center">
+                    {language === 'id'
+                      ? 'Format cetak resolusi tinggi siap disimpan atau dibagikan ke media sosial.'
+                      : 'High-resolution print format ready for saving or social sharing.'}
+                  </p>
                 </div>
               )}
 
-              {activeRawVideos.length > 0 && (
-                <div className="pt-4 border-t-2 border-[#233958]/15">
-                  <h4 className="text-xs font-black text-[#233958] uppercase tracking-wider mb-3 flex items-center gap-2">
-                    <Film className="w-4 h-4 text-[#233958]" />
-                    <span>{language === 'id' ? 'Klip Video Bergerak' : 'Moving Video Clips'} ({activeRawVideos.length} Klip · {filterMode === 'original' ? 'Original' : 'Filter'})</span>
-                  </h4>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
-                    {activeRawVideos.map((videoSrc, idx) => (
-                      <div
-                        key={idx}
-                        className="group relative rounded-xl border-2 border-[#233958] overflow-hidden bg-white flex flex-col justify-between shadow-[3px_3px_0_#233958] hover:shadow-[4px_4px_0_#233958] transition-all"
-                      >
-                        <div className="relative aspect-[4/3] w-full overflow-hidden bg-black/5">
-                          <video
-                            src={videoSrc}
-                            autoPlay
-                            loop
-                            muted
-                            playsInline
-                            controls
-                            style={{
-                              filter:
-                                filterMode === 'filtered' && sessionDetail?.metadata?.filterType
-                                  ? resolveFilterCss(sessionDetail.metadata.filterType)
-                                  : undefined,
-                            }}
-                            className="w-full h-full object-cover"
-                          />
-                          <span className="absolute bottom-1.5 left-1.5 px-2 py-0.5 rounded-full bg-[#FFCF36] border border-[#233958] text-[#233958] text-[9px] font-mono font-black pointer-events-none">
-                            Klip #{idx + 1}
-                          </span>
+              {/* Tab 3: Raw Takes & Clips with Portapic-Inspired Carousel + Live Overlay Compositor */}
+              {activeMediaTab === 'takes' && (
+                <div className="space-y-7">
+                  {activeRawStills.length > 0 && (() => {
+                    const safeTakeIdx = Math.min(activeTakeIndex, activeRawStills.length - 1);
+                    const currentRawSrc = activeRawStills[safeTakeIdx];
+                    const displaySrc = overlaidTakeUrl || currentRawSrc;
+                    const activeOverlayMeta = PHOTO_OVERLAYS.find((o) => o.id === activeOverlayId) || PHOTO_OVERLAYS[0];
+                    return (
+                      <div className="space-y-5">
+                        {/* Featured Carousel + Live Overlay Studio */}
+                        <div className="bg-[#FAF7F0] rounded-2xl border border-[#2B2B2B]/10 p-4 sm:p-6 space-y-5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2.5">
+                              <span className="w-2.5 h-2.5 rounded-full bg-[#E85B28]" aria-hidden="true" />
+                              <h4 className="font-display text-sm sm:text-base font-extrabold text-[#1E2D4D]">
+                                {language === 'id' ? 'Foto Satuan & Tambah Overlay' : 'Raw Photos & Live Overlays'}
+                              </h4>
+                              <span className="px-2.5 py-0.5 rounded-full bg-[#FFD100] text-[#1E2D4D] text-[11px] font-mono font-bold whitespace-nowrap shrink-0">
+                                {safeTakeIdx + 1} / {activeRawStills.length}
+                              </span>
+                            </div>
+                            <span className="text-[11px] text-[#5C6573]">
+                              {language === 'id' ? 'Ganti pose lalu coba bingkai overlay instan' : 'Browse poses & apply instant frame overlays'}
+                            </span>
+                          </div>
+
+                          {/* Carousel Viewport */}
+                          <div className="relative max-w-2xl mx-auto">
+                            <div className="relative aspect-[4/3] w-full rounded-2xl overflow-hidden bg-[#141D33] border border-[#2B2B2B]/12 shadow-md flex items-center justify-center">
+                              {overlayGenerating ? (
+                                <StudioLoader variant="dark" compact label={language === 'id' ? 'Memasang overlay…' : 'Applying overlay…'} />
+                              ) : (
+                                <img
+                                  key={`${safeTakeIdx}-${activeOverlayId}-${filterMode}`}
+                                  src={displaySrc}
+                                  crossOrigin="anonymous"
+                                  alt={`Pose ${safeTakeIdx + 1}`}
+                                  className="w-full h-full object-contain"
+                                />
+                              )}
+                            </div>
+
+                            {activeRawStills.length > 1 && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setActiveTakeIndex((prev) => (prev - 1 + activeRawStills.length) % activeRawStills.length)
+                                  }
+                                  aria-label={language === 'id' ? 'Foto sebelumnya' : 'Previous photo'}
+                                  className="cam-icon-button absolute left-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/95 hover:bg-white border border-[#2B2B2B]/15 text-[#1E2D4D] shadow-md flex items-center justify-center transition-transform active:scale-95 cursor-pointer"
+                                >
+                                  <ChevronLeft className="w-5 h-5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setActiveTakeIndex((prev) => (prev + 1) % activeRawStills.length)}
+                                  aria-label={language === 'id' ? 'Foto berikutnya' : 'Next photo'}
+                                  className="cam-icon-button absolute right-3 top-1/2 -translate-y-1/2 w-10 h-10 rounded-full bg-white/95 hover:bg-white border border-[#2B2B2B]/15 text-[#1E2D4D] shadow-md flex items-center justify-center transition-transform active:scale-95 cursor-pointer"
+                                >
+                                  <ChevronRight className="w-5 h-5" />
+                                </button>
+                              </>
+                            )}
+                          </div>
+
+                          {/* Live TAMBAH OVERLAY Picker Strip */}
+                          <div className="max-w-2xl mx-auto space-y-2.5">
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="font-bold uppercase tracking-wider text-[#1E2D4D] text-[11px]">
+                                {language === 'id' ? 'TAMBAH OVERLAY' : 'ADD LIVE OVERLAY'}
+                              </span>
+                              <span className="text-[11px] font-semibold text-[#425D9A]">
+                                {language === 'id' ? activeOverlayMeta.nameId : activeOverlayMeta.nameEn}
+                              </span>
+                            </div>
+
+                            <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+                              {PHOTO_OVERLAYS.map((ov) => {
+                                const selected = activeOverlayId === ov.id;
+                                return (
+                                  <button
+                                    key={ov.id}
+                                    type="button"
+                                    onClick={() => setActiveOverlayId(ov.id)}
+                                    className={`p-2 rounded-xl border text-center transition-all flex flex-col items-center gap-1.5 cursor-pointer ${
+                                      selected
+                                        ? 'bg-[#EEF2FA] border-[#425D9A] ring-2 ring-[#425D9A]/20'
+                                        : 'bg-white border-[#2B2B2B]/10 hover:border-[#425D9A]/45'
+                                    }`}
+                                  >
+                                    <span
+                                      className="w-full h-9 rounded-lg border-2 flex items-center justify-center text-[9px] font-mono font-bold"
+                                      style={{
+                                        backgroundColor: ov.previewBg,
+                                        borderColor: ov.previewBorder,
+                                        color: ov.previewAccent,
+                                      }}
+                                      aria-hidden="true"
+                                    >
+                                      {ov.id === 'none'
+                                        ? 'RAW'
+                                        : ov.id === 'camcorder-rec'
+                                        ? '● REC'
+                                        : ov.id === 'pink-hearts'
+                                        ? '♥♥♥'
+                                        : ov.id === 'yellow-sticker'
+                                        ? '>///<'
+                                        : ov.id === 'torn-cheese'
+                                        ? 'cheese!'
+                                        : 'PP 3.0'}
+                                    </span>
+                                    <span className="text-[10.5px] font-bold text-[#1E2D4D] leading-tight line-clamp-1">
+                                      {language === 'id' ? ov.nameId : ov.nameEn}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            {/* Primary Download CTA for Active Slide */}
+                            <div className="pt-2 flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2.5">
+                              <a
+                                href={activeOverlayId === 'none' ? getDownloadUrl(currentRawSrc) : displaySrc}
+                                download={`powerplay-pose-${safeTakeIdx + 1}-${activeOverlayId}-${filterMode}.png`}
+                                className="inline-flex items-center justify-center gap-2 h-11 px-6 rounded-xl bg-[#D12730] hover:bg-[#B81F28] text-white text-xs sm:text-sm font-bold shadow-xs transition-colors"
+                              >
+                                <Download className="w-4 h-4" />
+                                <span>
+                                  {activeOverlayId === 'none'
+                                    ? (language === 'id' ? `Unduh Foto Pose #${safeTakeIdx + 1}` : `Download Pose #${safeTakeIdx + 1}`)
+                                    : (language === 'id'
+                                        ? `Unduh Pose #${safeTakeIdx + 1} (${activeOverlayMeta.nameId})`
+                                        : `Download Pose #${safeTakeIdx + 1} (${activeOverlayMeta.nameEn})`)}
+                                </span>
+                              </a>
+                            </div>
+                          </div>
                         </div>
-                        <div className="p-2.5 bg-white flex items-center justify-between border-t-2 border-[#233958]">
-                          <span className="text-[11px] font-mono font-black text-[#233958]">
-                            Pose {idx + 1} (Klip)
-                          </span>
-                          <a
-                            href={getDownloadUrl(videoSrc)}
-                            download={`raw-clip-${idx + 1}-${filterMode}.${videoSrc.includes('.mp4') ? 'mp4' : 'webm'}`}
-                            className="p-1.5 rounded-lg border-2 border-[#233958] bg-[#FFCF36] hover:bg-[#f5c123] text-[#233958] shadow-[1px_1px_0_#233958] transition-colors"
-                            title="Unduh klip video ini"
-                          >
-                            <Download className="w-3.5 h-3.5" />
-                          </a>
+
+                        {/* Quick All-Pose Thumbnail Grid */}
+                        <div>
+                          <p className="text-xs font-bold text-[#5C6573] mb-2.5">
+                            {language === 'id' ? 'Semua Pose Satuan (Klik untuk memilih)' : 'All Individual Poses (Click to select)'}
+                          </p>
+                          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                            {activeRawStills.map((src, idx) => {
+                              const isCurrent = idx === safeTakeIdx;
+                              return (
+                                <div
+                                  key={idx}
+                                  className={`group rounded-2xl border overflow-hidden bg-white flex flex-col transition-all ${
+                                    isCurrent
+                                      ? 'border-[#425D9A] ring-2 ring-[#425D9A]/20 shadow-sm'
+                                      : 'border-[#2B2B2B]/10 hover:border-[#425D9A]/45'
+                                  }`}
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => setActiveTakeIndex(idx)}
+                                    className="relative aspect-[4/3] w-full overflow-hidden bg-[#FAF7F0] cursor-pointer text-left"
+                                  >
+                                    <img
+                                      src={src}
+                                      crossOrigin="anonymous"
+                                      alt={`Raw Photo ${idx + 1}`}
+                                      className="w-full h-full object-cover transition-transform group-hover:scale-105 duration-200"
+                                    />
+                                    <span className="absolute bottom-2 left-2 px-2 py-0.5 rounded-md bg-[#1E2D4D]/85 text-white text-[10px] font-mono font-semibold">
+                                      #{idx + 1}
+                                    </span>
+                                  </button>
+                                  <div className="p-2.5 bg-white flex items-center justify-between border-t border-[#2B2B2B]/8">
+                                    <span className="text-xs font-semibold text-[#1E2D4D]">Pose {idx + 1}</span>
+                                    <a
+                                      href={getDownloadUrl(src)}
+                                      download={`raw-photo-${idx + 1}-${filterMode}.png`}
+                                      className="p-1.5 rounded-lg bg-[#FAF7F0] hover:bg-[#425D9A] text-[#425D9A] hover:text-white transition-colors"
+                                      title="Unduh foto asli HD ini"
+                                    >
+                                      <Download className="w-3.5 h-3.5" />
+                                    </a>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
                         </div>
                       </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
+                    );
+                  })()}
 
-          {/* Tab 4: 9:16 Story Poster Showcase */}
-          {activeMediaTab === 'story' && activeStripUrl && (
-            <div className="flex flex-col items-center">
-              <div className="w-full bg-[#111B27] rounded-xl p-4 sm:p-8 flex flex-col items-center justify-center relative min-h-[500px] border-2 border-[#233958] shadow-inner">
-                <div className="mb-4 inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border-2 border-[#FFCF36] bg-[#233958] text-[#FFCF36] text-[11px] font-mono font-black shadow-[2px_2px_0_#FFCF36]">
-                  <Smartphone className="w-3.5 h-3.5 text-[#FFCF36]" />
-                  <span>FORMAT VERTIKAL 9:16 (SIAP INSTAGRAM STORY & TIKTOK)</span>
-                </div>
-
-                <div className="relative group max-h-[72vh] flex items-center justify-center">
-                  {storyImageUrl ? (
-                    <img
-                      key={storyImageUrl}
-                      src={storyImageUrl}
-                      alt="Story Format 9:16"
-                      className="max-h-[68vh] w-auto max-w-full object-contain rounded-xl drop-shadow-[0_20px_40px_rgba(0,0,0,0.5)] border-2 border-[#FFCF36]/40 transition-transform duration-200 group-hover:scale-[1.01]"
-                    />
-                  ) : (
-                    <div className="flex flex-col items-center justify-center p-12 text-white">
-                      <RefreshCw className="w-8 h-8 text-[#FFCF36] animate-spin mb-3" />
-                      <span className="text-xs font-mono font-bold">Menyiapkan poster Story 9:16...</span>
+                  {activeRawVideos.length > 0 && (
+                    <div className="pt-4 border-t border-[#2B2B2B]/8">
+                      <h4 className="text-sm font-bold text-[#1E2D4D] mb-3 flex items-center gap-2">
+                        <Film className="w-4 h-4 text-[#D12730]" />
+                        <span>
+                          {language === 'id' ? 'Klip Video Bergerak' : 'Moving Video Clips'} ({activeRawVideos.length})
+                        </span>
+                      </h4>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
+                        {activeRawVideos.map((videoSrc, idx) => (
+                          <div
+                            key={idx}
+                            className="group rounded-2xl border border-[#2B2B2B]/10 overflow-hidden bg-white flex flex-col shadow-xs hover:shadow-md transition-all"
+                          >
+                            <div className="relative aspect-[4/3] w-full overflow-hidden bg-black/5">
+                              <video
+                                src={videoSrc}
+                                autoPlay loop muted playsInline controls
+                                style={{
+                                  filter:
+                                    filterMode === 'filtered' && sessionDetail?.metadata?.filterType
+                                      ? resolveFilterCss(sessionDetail.metadata.filterType)
+                                      : undefined,
+                                }}
+                                className="w-full h-full object-cover"
+                              />
+                            </div>
+                            <div className="p-2.5 bg-white flex items-center justify-between border-t border-[#2B2B2B]/8">
+                              <span className="text-xs font-semibold text-[#1E2D4D]">Klip {idx + 1}</span>
+                              <a
+                                href={getDownloadUrl(videoSrc)}
+                                download={`raw-clip-${idx + 1}-${filterMode}.${videoSrc.includes('.mp4') ? 'mp4' : 'webm'}`}
+                                className="p-1.5 rounded-lg bg-[#FAF7F0] hover:bg-[#425D9A] text-[#425D9A] hover:text-white transition-colors"
+                                title="Unduh klip video ini"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                              </a>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   )}
                 </div>
+              )}
 
-                {storyImageUrl && (
-                  <div className="mt-5 flex items-center gap-3">
-                    <a
-                      href={storyImageUrl}
-                      download={`cam-story-9x16-${filterMode}.jpg`}
-                      className="inline-flex items-center gap-2 px-6 py-3 rounded-xl border-2 border-[#233958] bg-[#FFCF36] hover:bg-[#f5c123] text-[#233958] text-xs font-black uppercase tracking-wider transition-all shadow-[3px_3px_0_#000] hover:translate-y-[-1px]"
-                    >
-                      <Download className="w-4 h-4 text-[#233958]" />
-                      <span>{language === 'id' ? 'Unduh Foto Story (1080×1920)' : 'Download Story (1080×1920)'}</span>
-                    </a>
+              {/* Tab 4: 4R Photocard Art Studio (2-Column Editorial Workspace) */}
+              {activeMediaTab === 'photocard' && activeStripUrl && (
+                <div className="w-full bg-[#FAF7F0] rounded-2xl p-4 sm:p-6 border border-[#2B2B2B]/10">
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-start">
+                    {/* Left: Realistic 4R (2:3) Photocard Art Preview */}
+                    <div className="lg:col-span-5 lg:sticky lg:top-24 bg-gradient-to-b from-[#1D2B4E] to-[#3B2457] rounded-2xl p-5 sm:p-6 flex flex-col items-center justify-center border border-[#1E2D4D]/30 shadow-inner">
+                      <div className="w-full max-w-[300px] sm:max-w-[330px] aspect-[2/3] rounded-2xl overflow-hidden relative bg-[#0E1526] ring-1 ring-white/15 shadow-[0_24px_54px_-12px_rgba(0,0,0,0.65)] flex items-center justify-center">
+                        {photocardImageUrl && !photocardGenerating ? (
+                          <img
+                            key={`${photocardTemplateId}-${filterMode}`}
+                            src={photocardImageUrl}
+                            alt="Pratinjau Photocard Art 4R"
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <StudioLoader
+                            variant="dark"
+                            compact
+                            label={language === 'id' ? 'Menyusun Photocard 4R…' : 'Rendering 4R Photocard…'}
+                          />
+                        )}
+                      </div>
+
+                      <div className="mt-4 flex items-center gap-2 text-[11px] font-medium text-white/75">
+                        <LayoutGrid className="w-3.5 h-3.5 text-[#FFD100]" />
+                        <span>
+                          {language === 'id'
+                            ? '1200 × 1800 px (4R) · Siap cetak & simpan koleksi'
+                            : '1200 × 1800 px (4R) · Print-ready collectible art'}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Right: Clean White 4R Photocard Theme Picker & Controls */}
+                    <div className="lg:col-span-7 bg-white rounded-2xl border border-[#2B2B2B]/10 p-5 sm:p-6 shadow-2xs flex flex-col gap-5">
+                      <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-[#2B2B2B]/8">
+                        <div>
+                          <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.12em] text-[#5B2C6F] mb-1">
+                            <Sparkles className="w-3.5 h-3.5 text-[#D12730]" />
+                            <span>{language === 'id' ? 'Studio Photocard Art 4R' : '4R Photocard Art Studio'}</span>
+                          </div>
+                          <h3 className="font-display text-lg sm:text-xl font-extrabold text-[#1E2D4D] tracking-tight">
+                            {language === 'id' ? 'Pilih Desain Photocard & Kolase 4R' : 'Choose 4R Photocard Art Style'}
+                          </h3>
+                          <p className="text-xs text-[#5C6573] mt-0.5">
+                            {language === 'id'
+                              ? 'Dari halaman koran vintage, Bento 5-foto, kartu musik, hingga photocard holografik.'
+                              : 'From vintage newsprint and 5-photo bento to music cards and holo collectibles.'}
+                          </p>
+                        </div>
+                        <span className="px-2.5 py-1 rounded-full bg-[#FAF7F0] border border-[#2B2B2B]/10 text-[11px] font-mono font-bold text-[#1E2D4D] shrink-0">
+                          {PHOTOCARD_TEMPLATES.length} {language === 'id' ? 'Desain' : 'Designs'}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        {PHOTOCARD_TEMPLATES.map((tpl) => {
+                          const active = photocardTemplateId === tpl.id;
+                          return (
+                            <button
+                              key={tpl.id}
+                              type="button"
+                              onClick={() => setPhotocardTemplateId(tpl.id)}
+                              className={`group p-3 rounded-xl border text-left transition-all flex items-start justify-between gap-3 cursor-pointer ${
+                                active
+                                  ? 'bg-[#F4EEF8] border-[#5B2C6F] ring-2 ring-[#5B2C6F]/15 shadow-2xs'
+                                  : 'bg-white border-[#2B2B2B]/10 hover:border-[#5B2C6F]/45 hover:bg-[#FAF7F0]/70'
+                              }`}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5 mb-1">
+                                  <span
+                                    className={`inline-block px-1.5 py-0.5 rounded text-[9.5px] font-bold uppercase tracking-wider ${
+                                      active
+                                        ? 'bg-[#5B2C6F] text-white'
+                                        : 'bg-[#FAF7F0] text-[#5C6573] border border-[#2B2B2B]/8'
+                                    }`}
+                                  >
+                                    {language === 'id' ? tpl.badgeId : tpl.badgeEn}
+                                  </span>
+                                  {active && <Check className="w-3.5 h-3.5 text-[#5B2C6F] shrink-0" />}
+                                </div>
+                                <span className="block text-xs sm:text-[13px] font-bold text-[#1E2D4D] truncate">
+                                  {language === 'id' ? tpl.nameId : tpl.nameEn}
+                                </span>
+                                <span className="block text-[11px] text-[#5C6573] mt-0.5 line-clamp-1">
+                                  {language === 'id' ? tpl.descId : tpl.descEn}
+                                </span>
+                              </div>
+                              <div className="flex flex-col gap-1 shrink-0 pt-0.5" aria-hidden="true">
+                                {tpl.swatches.map((hex, sIdx) => (
+                                  <span
+                                    key={sIdx}
+                                    className="w-3.5 h-3.5 rounded-full border border-black/15 shadow-2xs"
+                                    style={{ backgroundColor: hex }}
+                                  />
+                                ))}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="pt-1">
+                        <label
+                          htmlFor="photocard-custom-headline"
+                          className="block text-xs font-bold text-[#1E2D4D] mb-1.5"
+                        >
+                          {language === 'id' ? 'Judul / Headline Kustom Opsional' : 'Optional Custom Headline'}
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <input
+                            id="photocard-custom-headline"
+                            type="text"
+                            maxLength={32}
+                            value={photocardHeadline}
+                            onChange={(e) => setPhotocardHeadline(e.target.value)}
+                            placeholder={language === 'id' ? 'Misal: Best Crew 2026 atau Nama Geng' : 'e.g. Best Crew 2026'}
+                            className="flex-1 h-10 px-3.5 rounded-xl bg-[#FAF7F0] border border-[#2B2B2B]/12 text-xs font-medium text-[#2B2B2B] placeholder-[#5C6573]/60 focus:outline-none focus:bg-white focus:border-[#5B2C6F] focus:ring-3 focus:ring-[#5B2C6F]/10 transition-all"
+                          />
+                          {photocardHeadline && (
+                            <button
+                              type="button"
+                              onClick={() => setPhotocardHeadline('')}
+                              className="h-10 px-3 rounded-xl border border-[#2B2B2B]/12 bg-white hover:bg-[#FAF7F0] text-xs font-semibold text-[#5C6573] cursor-pointer"
+                            >
+                              {language === 'id' ? 'Reset' : 'Clear'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="pt-3 border-t border-[#2B2B2B]/8 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                        <a
+                          href={photocardImageUrl || '#'}
+                          download={`powerplay-photocard-4r-${photocardTemplateId}-${filterMode}.jpg`}
+                          aria-disabled={!photocardImageUrl || photocardGenerating}
+                          className={`flex-1 inline-flex items-center justify-center gap-2 h-11 px-5 rounded-xl bg-[#5B2C6F] hover:bg-[#472059] text-white text-sm font-bold shadow-xs transition-colors ${
+                            !photocardImageUrl || photocardGenerating ? 'opacity-50 pointer-events-none' : ''
+                          }`}
+                        >
+                          <Download className="w-4 h-4" />
+                          <span>{language === 'id' ? 'Unduh Photocard 4R (HD)' : 'Download 4R Photocard (HD)'}</span>
+                        </a>
+
+                        <button
+                          type="button"
+                          onClick={handleSharePhotocard}
+                          disabled={!photocardImageUrl || photocardGenerating}
+                          className="inline-flex items-center justify-center gap-2 h-11 px-5 rounded-xl border border-[#2B2B2B]/14 bg-white hover:bg-[#FAF7F0] text-[#1E2D4D] text-sm font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          <Share2 className="w-4 h-4 text-[#5B2C6F]" />
+                          <span>{language === 'id' ? 'Bagikan' : 'Share'}</span>
+                        </button>
+                      </div>
+                    </div>
                   </div>
-                )}
+                </div>
+              )}
 
-                <p className="text-[11px] font-bold text-gray-300 mt-4 text-center font-mono">
-                  {language === 'id'
-                    ? '✦ Resolusi murni 1080×1920 piksel langsung pas untuk Story tanpa perlu crop manual ✦'
-                    : '✦ Pure 1080×1920 px resolution perfectly fits Story frames without cropping ✦'}
-                </p>
-              </div>
+              {/* Tab 4: 9:16 Story Poster Studio (2-Column Editorial Workspace) */}
+              {activeMediaTab === 'story' && activeStripUrl && (
+                <div className="w-full bg-[#FAF7F0] rounded-2xl p-4 sm:p-6 border border-[#2B2B2B]/10">
+                  <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-start">
+                    {/* Left: Realistic 9:16 Phone Story Preview Stage */}
+                    <div className="lg:col-span-5 lg:sticky lg:top-24 bg-gradient-to-b from-[#17233D] to-[#11192D] rounded-2xl p-5 sm:p-6 flex flex-col items-center justify-center border border-[#1E2D4D]/30 shadow-inner">
+                      <div className="w-full max-w-[290px] sm:max-w-[310px] aspect-[9/16] rounded-[26px] overflow-hidden relative bg-[#0E1526] ring-1 ring-white/15 shadow-[0_24px_54px_-12px_rgba(0,0,0,0.65)] flex items-center justify-center">
+                        {/* Subtle preview-only IG Story progress bar cue */}
+                        <div className="pointer-events-none absolute top-3 inset-x-3.5 z-10 flex gap-1.5 opacity-80" aria-hidden="true">
+                          <span className="h-[2.5px] flex-1 rounded-full bg-white" />
+                          <span className="h-[2.5px] flex-1 rounded-full bg-white/35" />
+                          <span className="h-[2.5px] flex-1 rounded-full bg-white/35" />
+                        </div>
+
+                        {storyImageUrl && !storyGenerating ? (
+                          <img
+                            key={`${storyTemplateId}-${filterMode}`}
+                            src={storyImageUrl}
+                            alt="Pratinjau Instagram Story 9:16"
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <StudioLoader
+                            variant="dark"
+                            compact
+                            label={language === 'id' ? 'Menyusun Story…' : 'Rendering Story…'}
+                          />
+                        )}
+                      </div>
+
+                      <div className="mt-4 flex items-center gap-2 text-[11px] font-medium text-white/70">
+                        <Smartphone className="w-3.5 h-3.5 text-[#FFD100]" />
+                        <span>
+                          {language === 'id'
+                            ? '1080 × 1920 px · Langsung pas di IG Story & TikTok'
+                            : '1080 × 1920 px · Ready for IG Story & TikTok'}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Right: Clean White Theme Selector & Export Controls */}
+                    <div className="lg:col-span-7 bg-white rounded-2xl border border-[#2B2B2B]/10 p-5 sm:p-6 shadow-2xs flex flex-col gap-5">
+                      <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-[#2B2B2B]/8">
+                        <div>
+                          <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.12em] text-[#425D9A] mb-1">
+                            <Palette className="w-3.5 h-3.5 text-[#D12730]" />
+                            <span>{language === 'id' ? 'Studio Story 9:16' : '9:16 Story Studio'}</span>
+                          </div>
+                          <h3 className="font-display text-lg sm:text-xl font-extrabold text-[#1E2D4D] tracking-tight">
+                            {language === 'id' ? 'Pilih Desain Poster Story' : 'Choose Your Story Layout'}
+                          </h3>
+                          <p className="text-xs text-[#5C6573] mt-0.5">
+                            {language === 'id'
+                              ? `Tersedia ${STORY_TEMPLATES.length} variasi desain siap unggah selaras dengan tema PowerPlay 3.0.`
+                              : `${STORY_TEMPLATES.length} curated layouts tailored to PowerPlay 3.0 aesthetics.`}
+                          </p>
+                        </div>
+                        <span className="px-2.5 py-1 rounded-full bg-[#FAF7F0] border border-[#2B2B2B]/10 text-[11px] font-mono font-bold text-[#1E2D4D] shrink-0">
+                          {STORY_TEMPLATES.length} {language === 'id' ? 'Tema' : 'Themes'}
+                        </span>
+                      </div>
+
+                      {/* 12 Visual Theme Cards */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-[430px] overflow-y-auto pr-1">
+                        {STORY_TEMPLATES.map((tpl) => {
+                          const active = storyTemplateId === tpl.id;
+                          return (
+                            <button
+                              key={tpl.id}
+                              type="button"
+                              onClick={() => setStoryTemplateId(tpl.id)}
+                              className={`group p-3 rounded-xl border text-left transition-all flex items-start justify-between gap-3 cursor-pointer ${
+                                active
+                                  ? 'bg-[#EEF2FA] border-[#425D9A] ring-2 ring-[#425D9A]/15 shadow-2xs'
+                                  : 'bg-white border-[#2B2B2B]/10 hover:border-[#425D9A]/45 hover:bg-[#FAF7F0]/70'
+                              }`}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5 mb-1">
+                                  <span
+                                    className={`inline-block px-1.5 py-0.5 rounded text-[9.5px] font-bold uppercase tracking-wider ${
+                                      active
+                                        ? 'bg-[#425D9A] text-white'
+                                        : 'bg-[#FAF7F0] text-[#5C6573] border border-[#2B2B2B]/8'
+                                    }`}
+                                  >
+                                    {language === 'id' ? tpl.badgeId : tpl.badgeEn}
+                                  </span>
+                                  {active && (
+                                    <Check className="w-3.5 h-3.5 text-[#425D9A] shrink-0" />
+                                  )}
+                                </div>
+                                <span className="block text-xs sm:text-[13px] font-bold text-[#1E2D4D] truncate">
+                                  {language === 'id' ? tpl.nameId : tpl.nameEn}
+                                </span>
+                                <span className="block text-[11px] text-[#5C6573] mt-0.5 line-clamp-1">
+                                  {language === 'id' ? tpl.descId : tpl.descEn}
+                                </span>
+                              </div>
+
+                              {/* 3-Color Palette Swatch Chip */}
+                              <div
+                                className="flex flex-col gap-1 shrink-0 pt-0.5"
+                                aria-hidden="true"
+                              >
+                                {tpl.swatches.map((hex, sIdx) => (
+                                  <span
+                                    key={sIdx}
+                                    className="w-3.5 h-3.5 rounded-full border border-black/15 shadow-2xs"
+                                    style={{ backgroundColor: hex }}
+                                  />
+                                ))}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* Optional Custom Handle / Caption */}
+                      <div className="pt-1">
+                        <label
+                          htmlFor="story-custom-tag"
+                          className="block text-xs font-bold text-[#1E2D4D] mb-1.5"
+                        >
+                          {language === 'id'
+                            ? 'Tag / Username Instagram Opsional'
+                            : 'Optional Instagram Handle / Tag'}
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <input
+                            id="story-custom-tag"
+                            type="text"
+                            maxLength={28}
+                            value={storyCustomTag}
+                            onChange={(e) => setStoryCustomTag(e.target.value)}
+                            placeholder={language === 'id' ? 'Misal: @namakamu atau #SeruBareng' : 'e.g. @yourhandle'}
+                            className="flex-1 h-10 px-3.5 rounded-xl bg-[#FAF7F0] border border-[#2B2B2B]/12 text-xs font-medium text-[#2B2B2B] placeholder-[#5C6573]/60 focus:outline-none focus:bg-white focus:border-[#425D9A] focus:ring-3 focus:ring-[#425D9A]/10 transition-all"
+                          />
+                          {storyCustomTag && (
+                            <button
+                              type="button"
+                              onClick={() => setStoryCustomTag('')}
+                              className="h-10 px-3 rounded-xl border border-[#2B2B2B]/12 bg-white hover:bg-[#FAF7F0] text-xs font-semibold text-[#5C6573] cursor-pointer"
+                            >
+                              {language === 'id' ? 'Reset' : 'Clear'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Crisp Export Actions */}
+                      <div className="pt-3 border-t border-[#2B2B2B]/8 flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                        <a
+                          href={storyImageUrl || '#'}
+                          download={`powerplay-story-${storyTemplateId}-${filterMode}.jpg`}
+                          aria-disabled={!storyImageUrl || storyGenerating}
+                          className={`flex-1 inline-flex items-center justify-center gap-2 h-11 px-5 rounded-xl bg-[#D12730] hover:bg-[#B81F28] text-white text-sm font-bold shadow-xs transition-colors ${
+                            !storyImageUrl || storyGenerating ? 'opacity-50 pointer-events-none' : ''
+                          }`}
+                        >
+                          <Download className="w-4 h-4" />
+                          <span>{language === 'id' ? 'Unduh Story 9:16 (HD)' : 'Download 9:16 Story (HD)'}</span>
+                        </a>
+
+                        <button
+                          type="button"
+                          onClick={handleShareStoryImage}
+                          disabled={!storyImageUrl || storyGenerating}
+                          className="inline-flex items-center justify-center gap-2 h-11 px-5 rounded-xl border border-[#2B2B2B]/14 bg-white hover:bg-[#FAF7F0] text-[#1E2D4D] text-sm font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          <Share2 className="w-4 h-4 text-[#425D9A]" />
+                          <span>{language === 'id' ? 'Bagikan ke Sosmed' : 'Share to Social'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
-          )}
-              </>
-            )}
-          </div>
-        </section>
+          </section>
+        )}
 
-        {/* Lead Form Card for ZIP Archive & Registration */}
-        {!isUnlocked && (
-          <div className="bg-white rounded-2xl border-2 sm:border-3 border-[#233958] p-6 sm:p-8 shadow-[5px_5px_0_#233958]">
-            {isPendingUpload && (
-              <div className="mb-6 p-4 rounded-xl bg-amber-50 border-2 border-amber-300 text-amber-900 text-xs font-bold flex items-center gap-3">
-                <RefreshCw className="w-5 h-5 text-amber-600 animate-spin shrink-0" />
-                <div>
-                  <span className="font-black block uppercase tracking-wide text-amber-950">
-                    {language === 'id' ? 'Media Sedang Disinkronkan Dari Bilik Venue' : 'Media Is Syncing From Venue Booth'}
+        {/* Portapic-Inspired Utility Suite: Reprint Code + Send to Email + Collapsible Media Details */}
+        {isUnlocked && files && (
+          <section className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
+            {/* KODE PRINT Reprint Card */}
+            <div className="md:col-span-6 bg-gradient-to-br from-[#FFF9E6] to-[#FAF4E0] rounded-2xl border border-[#FFD100]/65 p-5 shadow-2xs space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="w-8 h-8 rounded-lg bg-white border border-[#2B2B2B]/10 text-[#1E2D4D] flex items-center justify-center shadow-2xs">
+                    <Printer className="w-4 h-4 text-[#D12730]" />
                   </span>
-                  <span>
-                    {language === 'id'
-                      ? 'Bilik foto sedang mentransfer berkas resolusi tinggi ke server. Isi data diri Anda di bawah ini sekarang agar galeri Anda terbuka otomatis begitu selesai diunggah!'
-                      : 'The photobooth is currently transmitting high-res files. Fill in your details below now so your photos open automatically once ready!'}
+                  <span className="text-xs font-extrabold uppercase tracking-[0.12em] text-[#1E2D4D]">
+                    {language === 'id' ? 'Kode Print Ulang' : 'Reprint Code'}
                   </span>
                 </div>
+                <button
+                  type="button"
+                  onClick={handleCopyPrintCode}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white hover:bg-[#FAF7F0] border border-[#2B2B2B]/12 text-[11px] font-semibold text-[#1E2D4D] transition-colors cursor-pointer"
+                >
+                  {copiedPrintCode ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5 text-[#425D9A]" />}
+                  <span>{copiedPrintCode ? (language === 'id' ? 'Tersalin' : 'Copied') : (language === 'id' ? 'Salin' : 'Copy')}</span>
+                </button>
               </div>
-            )}
-            <div className="text-center pb-5 border-b-2 border-[#233958]/15 mb-6">
-              <div className="w-12 h-12 rounded-xl border-2 border-[#233958] bg-[#FFCF36] text-[#233958] flex items-center justify-center mx-auto mb-3 shadow-[2px_2px_0_#233958]">
-                <FileArchive className="w-6 h-6 text-[#233958]" />
+
+              <div className="w-full py-2.5 px-4 rounded-xl bg-white border border-[#2B2B2B]/12 text-center font-mono text-base sm:text-lg font-extrabold tracking-[0.26em] text-[#1E2D4D] select-all shadow-inner">
+                {printCodeFormatted}
               </div>
-              <h3 className="text-lg sm:text-xl font-black text-[#233958]">
-                {language === 'id' ? 'Buka Seluruh Berkas & Arsip ZIP' : 'Unlock Full Resolution & ZIP Archive'}
-              </h3>
-              <p className="text-xs text-[#233958]/70 font-bold mt-1.5 max-w-md mx-auto leading-relaxed">
+
+              <p className="text-[11.5px] text-[#5C6573] leading-relaxed">
                 {language === 'id'
-                  ? 'Isi data diri untuk membuka seluruh foto resolusi penuh dan mencatat pengambilan kepada panitia.'
-                  : 'Enter your details to unlock full resolution files and register pickup with the organizers.'}
+                  ? 'Tunjukkan kode ini kepada petugas di bilik foto PowerPlay 3.0 apabila ingin mencetak ulang photostrip Anda.'
+                  : 'Show this code to our operator at the PowerPlay 3.0 booth to reprint your strip.'}
               </p>
             </div>
 
-            {formError && (
-              <div className="mb-5 p-3.5 rounded-xl bg-red-50 border-2 border-red-500 text-red-700 text-xs font-bold flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0" />
-                <span>{formError}</span>
-              </div>
-            )}
-
-            <form onSubmit={handleUnlockSubmit} className="space-y-4 max-w-lg mx-auto">
-              <div>
-                <label className="block text-xs font-black text-[#233958] mb-1.5 uppercase tracking-wide">
-                  {language === 'id' ? 'Nama Lengkap' : 'Full Name'} <span className="text-red-500">*</span>
-                </label>
-                <div className="relative">
-                  <User className="w-4 h-4 text-[#233958]/50 absolute left-3.5 top-3 pointer-events-none" />
-                  <input
-                    type="text"
-                    required
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="Contoh: Rian Pratama"
-                    className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border-2 border-[#233958] bg-[#FFFDF7] text-xs font-bold text-[#233958] placeholder-[#233958]/40 shadow-2xs focus:shadow-[2px_2px_0_#233958] focus:outline-none transition-all"
-                  />
+            {/* Kirim ke Email + Collapsible Detail Media */}
+            <div className="md:col-span-6 space-y-3">
+              <div className="bg-white rounded-2xl border border-[#2B2B2B]/10 p-5 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <span className="w-9 h-9 rounded-xl bg-[#425D9A]/10 text-[#425D9A] flex items-center justify-center shrink-0">
+                    <Mail className="w-4 h-4" />
+                  </span>
+                  <div>
+                    <h4 className="font-display text-sm font-bold text-[#1E2D4D]">
+                      {language === 'id' ? 'Kirim Soft-File ke Email' : 'Send Gallery Link via Email'}
+                    </h4>
+                    <p className="text-[11.5px] text-[#5C6573] mt-0.5">
+                      {language === 'id'
+                        ? 'Simpan tautan unduhan ke kotak masuk agar mudah dibuka kapan saja.'
+                        : 'Email this private claim link to yourself or friends without rescanning QR.'}
+                    </p>
+                  </div>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDeliveryEmail(lead?.email || currentUser?.email || '');
+                    setEmailFeedback(null);
+                    setEmailModalOpen(true);
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#1E2D4D] hover:bg-[#425D9A] text-white text-xs font-bold transition-colors shrink-0 cursor-pointer"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>{language === 'id' ? 'Kirim Email' : 'Email Link'}</span>
+                </button>
               </div>
 
-              <div>
-                <label className="block text-xs font-black text-[#233958] mb-1.5 uppercase tracking-wide">
-                  {language === 'id' ? 'Nomor WhatsApp / HP' : 'WhatsApp Number'} <span className="text-red-500">*</span>
-                </label>
-                <div className="relative">
-                  <Phone className="w-4 h-4 text-[#233958]/50 absolute left-3.5 top-3 pointer-events-none" />
-                  <input
-                    type="tel"
-                    required
-                    value={phone}
-                    onChange={(e) => handlePhoneChange(e.target.value)}
-                    placeholder="0812-3456-7890"
-                    className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border-2 border-[#233958] bg-[#FFFDF7] text-xs font-bold text-[#233958] placeholder-[#233958]/40 shadow-2xs focus:shadow-[2px_2px_0_#233958] focus:outline-none transition-all"
+              {/* Collapsible Detail Media Accordion */}
+              <div className="bg-white rounded-2xl border border-[#2B2B2B]/10 shadow-2xs overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setDetailsOpen((v) => !v)}
+                  aria-expanded={detailsOpen}
+                  className="w-full px-5 py-3.5 flex items-center justify-between text-left hover:bg-[#FAF7F0]/60 transition-colors cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2 text-xs font-bold text-[#1E2D4D]">
+                    <Info className="w-4 h-4 text-[#425D9A]" />
+                    <span>{language === 'id' ? 'Detail Media & Ringkasan Berkas' : 'Media Details & File Summary'}</span>
+                  </span>
+                  <ChevronDown
+                    className={`w-4 h-4 text-[#5C6573] transition-transform duration-200 ${detailsOpen ? 'rotate-180' : ''}`}
                   />
-                </div>
-              </div>
+                </button>
 
-              <div>
-                <label className="block text-xs font-black text-[#233958] mb-1.5 uppercase tracking-wide">
-                  {language === 'id' ? 'Alamat Email' : 'Email Address'} <span className="text-red-500">*</span>
-                </label>
-                <div className="relative">
-                  <Mail className="w-4 h-4 text-[#233958]/50 absolute left-3.5 top-3 pointer-events-none" />
-                  <input
-                    type="email"
-                    required
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="nama@email.com"
-                    className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border-2 border-[#233958] bg-[#FFFDF7] text-xs font-bold text-[#233958] placeholder-[#233958]/40 shadow-2xs focus:shadow-[2px_2px_0_#233958] focus:outline-none transition-all"
-                  />
-                </div>
+                {detailsOpen && (
+                  <div className="px-5 pb-4 pt-1 border-t border-[#2B2B2B]/8 grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                    <div className="p-3 rounded-xl bg-[#FAF7F0] border border-[#2B2B2B]/8">
+                      <span className="block text-[10px] font-mono uppercase tracking-wider text-[#5C6573]">
+                        {language === 'id' ? 'Ringkasan Media' : 'Media Summary'}
+                      </span>
+                      <strong className="text-[#1E2D4D] mt-0.5 block">
+                        {(files?.stripUrl ? 1 : 0) + activeRawStills.length} Foto · {(files?.webmUrl ? 1 : 0) + (files?.gifUrl ? 1 : 0) + activeRawVideos.length} Video/GIF
+                      </strong>
+                    </div>
+                    <div className="p-3 rounded-xl bg-[#FAF7F0] border border-[#2B2B2B]/8">
+                      <span className="block text-[10px] font-mono uppercase tracking-wider text-[#5C6573]">
+                        {language === 'id' ? 'Format Tersedia' : 'Available Formats'}
+                      </span>
+                      <strong className="text-[#1E2D4D] mt-0.5 block">
+                        2R Strip · 4R Photocard · Story 9:16
+                      </strong>
+                    </div>
+                    <div className="p-3 rounded-xl bg-[#FAF7F0] border border-[#2B2B2B]/8 sm:col-span-2">
+                      <span className="block text-[10px] font-mono uppercase tracking-wider text-[#5C6573]">
+                        {language === 'id' ? 'ID Sesi Photobooth' : 'Session ID'}
+                      </span>
+                      <strong className="text-[#1E2D4D] font-mono text-[11px] break-all mt-0.5 block">
+                        {token}
+                      </strong>
+                    </div>
+                  </div>
+                )}
               </div>
+            </div>
+          </section>
+        )}
 
-              <div>
-                <label className="block text-xs font-black text-[#233958] mb-1.5 uppercase tracking-wide">
-                  {language === 'id' ? 'Jenis Kelamin' : 'Gender'} <span className="text-red-500">*</span>
-                </label>
-                <div className="grid grid-cols-2 gap-3">
-                  {(['Laki-laki', 'Perempuan'] as const).map((opt) => (
-                    <button
-                      key={opt}
-                      type="button"
-                      onClick={() => setGender(opt)}
-                      className={`py-2.5 px-3 rounded-xl border-2 border-[#233958] text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 transition-all ${
-                        gender === opt
-                          ? 'bg-[#233958] text-[#FFCF36] shadow-[2px_2px_0_#233958]'
-                          : 'bg-white text-[#233958] hover:bg-[#FFCF36]/20'
+        {/* Email Delivery Modal */}
+        {emailModalOpen && (
+          <div
+            className="fixed inset-0 z-50 bg-[#1E2D4D]/65 backdrop-blur-sm flex items-center justify-center p-4"
+            onClick={() => setEmailModalOpen(false)}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="email-delivery-title"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="relative w-full max-w-md bg-white rounded-3xl border border-[#2B2B2B]/12 shadow-2xl overflow-hidden"
+            >
+              <div className="pp-palette-bar" aria-hidden="true" />
+              <div className="p-6 sm:p-7 space-y-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#425D9A]">
+                      PowerPlay 3.0 · CAM.
+                    </span>
+                    <h3 id="email-delivery-title" className="font-display text-lg font-extrabold text-[#1E2D4D] mt-0.5">
+                      {language === 'id' ? 'Kirim Soft-File ke Email' : 'Send Soft-File Link to Email'}
+                    </h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setEmailModalOpen(false)}
+                    className="cam-icon-button p-1.5 rounded-xl bg-[#FAF7F0] text-[#5C6573] hover:text-[#1E2D4D] cursor-pointer"
+                    aria-label="Tutup"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <p className="text-xs text-[#5C6573] leading-relaxed">
+                  {language === 'id'
+                    ? 'Kami kirimkan tautan halaman galeri ini langsung ke email Anda sehingga semua foto, video, Photocard 4R, dan Story 9:16 bisa dibuka tanpa scan QR lagi.'
+                    : 'We will send this gallery link directly to your inbox so you can access all photos, 4R Photocards, and 9:16 Stories anytime.'}
+                </p>
+
+                <form onSubmit={handleSendEmailSubmit} className="space-y-3.5">
+                  <div>
+                    <label htmlFor="delivery-email-input" className="block text-xs font-bold text-[#1E2D4D] mb-1.5">
+                      {language === 'id' ? 'Alamat Email Tujuan' : 'Destination Email'}
+                    </label>
+                    <input
+                      id="delivery-email-input"
+                      type="email"
+                      required
+                      value={deliveryEmail}
+                      onChange={(e) => setDeliveryEmail(e.target.value)}
+                      placeholder="nama@email.com"
+                      className="w-full h-11 px-3.5 rounded-xl bg-[#FAF7F0] border border-[#2B2B2B]/14 text-sm text-[#2B2B2B] focus:outline-none focus:bg-white focus:border-[#425D9A] focus:ring-4 focus:ring-[#425D9A]/10"
+                    />
+                  </div>
+
+                  {emailFeedback && (
+                    <div
+                      role="status"
+                      className={`p-3 rounded-xl text-xs font-medium flex items-center gap-2 ${
+                        emailFeedback.ok
+                          ? 'bg-emerald-50 border border-emerald-200 text-emerald-800'
+                          : 'bg-red-50 border border-red-200 text-red-800'
                       }`}
                     >
-                      <span>{opt}</span>
-                      {gender === opt && <Check className="w-3.5 h-3.5 text-[#FFCF36]" />}
-                    </button>
-                  ))}
-                </div>
-              </div>
+                      {emailFeedback.ok ? (
+                        <CheckCircle2 className="w-4 h-4 shrink-0" />
+                      ) : (
+                        <AlertCircle className="w-4 h-4 shrink-0" />
+                      )}
+                      <span>{emailFeedback.msg}</span>
+                    </div>
+                  )}
 
-              <div className="pt-2">
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="w-full py-3.5 px-4 rounded-xl border-2 border-[#233958] bg-[#233958] hover:bg-[#1a2b40] text-[#FFCF36] text-xs font-black uppercase tracking-wider shadow-[3px_3px_0_#233958] transition-all flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
-                >
-                  {submitting ? (
+                  <div className="flex items-center justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setEmailModalOpen(false)}
+                      className="px-4 py-2.5 rounded-xl border border-[#2B2B2B]/12 bg-white hover:bg-[#FAF7F0] text-xs font-semibold text-[#1E2D4D] cursor-pointer"
+                    >
+                      {language === 'id' ? 'Tutup' : 'Close'}
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={emailSending}
+                      className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#D12730] hover:bg-[#B81F28] text-white text-xs font-bold shadow-xs transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>{emailSending ? (language === 'id' ? 'Mengirim…' : 'Sending…') : (language === 'id' ? 'Kirim Sekarang' : 'Send Now')}</span>
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Unlock Form Card */}
+        {!isUnlocked && (
+          <div className="bg-white rounded-3xl border border-[#2B2B2B]/10 shadow-[0_18px_40px_-22px_rgba(24,34,52,0.14)] overflow-hidden">
+            <div className="pp-palette-bar" aria-hidden="true" />
+            <div className="p-6 sm:p-9">
+              <div className="text-center pb-6 border-b border-[#2B2B2B]/8 mb-6">
+                <div className="w-12 h-12 rounded-2xl bg-[#425D9A]/10 text-[#425D9A] flex items-center justify-center mx-auto mb-3.5">
+                  <FileArchive className="w-6 h-6" />
+                </div>
+                <h3 className="font-display text-2xl font-extrabold text-[#1E2D4D]">
+                  {language === 'id' ? 'Ambil kenangan lo.' : 'Get your photos.'}
+                </h3>
+                <p className="text-sm text-[#5C6573] mt-1.5 max-w-md mx-auto leading-relaxed">
+                  {language === 'id'
+                    ? 'Isi data singkat di bawah untuk membuka seluruh foto resolusi penuh, video 30 FPS, dan Story 9:16.'
+                    : 'Enter your details below to unlock full-resolution photos, 30 FPS videos, and 9:16 Stories.'}
+                </p>
+
+                <div className="mt-5 max-w-lg mx-auto p-3.5 rounded-2xl border border-[#2B2B2B]/8 bg-[#FAF7F0] flex flex-col sm:flex-row items-center justify-between gap-2.5 text-left">
+                  {currentUser ? (
                     <>
-                      <RefreshCw className="w-4 h-4 animate-spin text-[#FFCF36]" />
-                      <span>Menyimpan data…</span>
+                      <div className="flex items-center gap-2 min-w-0">
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <span className="text-xs font-semibold text-[#1E2D4D] truncate">
+                          {language === 'id'
+                            ? `Terhubung sebagai ${currentUser.name}`
+                            : `Signed in as ${currentUser.name}`}
+                        </span>
+                      </div>
+                      <Link
+                        href="/profile"
+                        className="px-3 py-1.5 rounded-lg bg-white border border-[#2B2B2B]/12 text-[#425D9A] text-xs font-semibold whitespace-nowrap hover:bg-[#FAF7F0]"
+                      >
+                        {language === 'id' ? 'Profil Saya →' : 'My Profile →'}
+                      </Link>
                     </>
                   ) : (
                     <>
-                      <span>{language === 'id' ? 'Buka Unduhan ZIP & Rekap' : 'Unlock ZIP & All Photos'}</span>
-                      <ArrowRight className="w-4 h-4 text-[#FFCF36]" />
+                      <span className="text-xs text-[#5C6573]">
+                        {language === 'id'
+                          ? 'Punya akun CAM.? Masuk agar otomatis terisi & tersimpan:'
+                          : 'Have a CAM. account? Sign in to auto-fill & save:'}
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <Link
+                          href={`/login?redirect=${encodeURIComponent(`/c/${token}`)}`}
+                          className="px-3 py-1.5 rounded-lg bg-[#425D9A] text-white text-xs font-semibold whitespace-nowrap"
+                        >
+                          {language === 'id' ? 'Masuk' : 'Sign In'}
+                        </Link>
+                        <Link
+                          href={`/register?redirect=${encodeURIComponent(`/c/${token}`)}`}
+                          className="px-3 py-1.5 rounded-lg bg-white border border-[#2B2B2B]/12 text-[#2B2B2B] text-xs font-semibold whitespace-nowrap"
+                        >
+                          {language === 'id' ? 'Daftar' : 'Register'}
+                        </Link>
+                      </div>
                     </>
                   )}
-                </button>
+                </div>
               </div>
-            </form>
+
+              {formError && (
+                <div role="alert" className="mb-5 p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs sm:text-sm font-medium flex items-center gap-2 max-w-lg mx-auto">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{formError}</span>
+                </div>
+              )}
+
+              <form onSubmit={handleUnlockSubmit} className="space-y-4 max-w-lg mx-auto">
+                <div>
+                  <label className="block text-xs font-semibold text-[#1E2D4D] mb-1.5">
+                    {language === 'id' ? 'Nama Lengkap' : 'Full Name'} <span className="text-[#D12730]">*</span>
+                  </label>
+                  <div className="relative">
+                    <User className="w-4 h-4 text-[#5C6573]/70 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      required
+                      aria-label={language === 'id' ? 'Nama lengkap' : 'Full name'}
+                      autoComplete="name"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder="Contoh: Rian Pratama"
+                      className="w-full h-11 pl-10 pr-3.5 rounded-xl border border-[#2B2B2B]/15 bg-[#FAF7F0]/50 focus:bg-white text-sm text-[#2B2B2B] placeholder-[#5C6573]/55 focus:border-[#425D9A] focus:ring-4 focus:ring-[#425D9A]/15 focus:outline-none transition-all"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-[#1E2D4D] mb-1.5">
+                    {language === 'id' ? 'Nomor WhatsApp / HP' : 'WhatsApp Number'} <span className="text-[#D12730]">*</span>
+                  </label>
+                  <div className="relative">
+                    <Phone className="w-4 h-4 text-[#5C6573]/70 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="tel"
+                      required
+                      aria-label={language === 'id' ? 'Nomor WhatsApp' : 'WhatsApp number'}
+                      autoComplete="tel"
+                      inputMode="tel"
+                      value={phone}
+                      onChange={(e) => handlePhoneChange(e.target.value)}
+                      placeholder="0812-3456-7890"
+                      className="w-full h-11 pl-10 pr-3.5 rounded-xl border border-[#2B2B2B]/15 bg-[#FAF7F0]/50 focus:bg-white text-sm text-[#2B2B2B] placeholder-[#5C6573]/55 focus:border-[#425D9A] focus:ring-4 focus:ring-[#425D9A]/15 focus:outline-none transition-all"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-[#1E2D4D] mb-1.5">
+                    {language === 'id' ? 'Alamat Email' : 'Email Address'} <span className="text-[#D12730]">*</span>
+                  </label>
+                  <div className="relative">
+                    <Mail className="w-4 h-4 text-[#5C6573]/70 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="email"
+                      required
+                      aria-label={language === 'id' ? 'Alamat email' : 'Email address'}
+                      autoComplete="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="nama@email.com"
+                      className="w-full h-11 pl-10 pr-3.5 rounded-xl border border-[#2B2B2B]/15 bg-[#FAF7F0]/50 focus:bg-white text-sm text-[#2B2B2B] placeholder-[#5C6573]/55 focus:border-[#425D9A] focus:ring-4 focus:ring-[#425D9A]/15 focus:outline-none transition-all"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-[#1E2D4D] mb-1.5">
+                    {language === 'id' ? 'Jenis Kelamin' : 'Gender'} <span className="text-[#D12730]">*</span>
+                  </label>
+                  <div className="grid grid-cols-2 gap-3">
+                    {(['Laki-laki', 'Perempuan'] as const).map((opt) => (
+                      <button
+                        key={opt}
+                        type="button"
+                        onClick={() => setGender(opt)}
+                        aria-pressed={gender === opt}
+                        className={`h-11 px-3 rounded-xl border text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+                          gender === opt
+                            ? 'bg-[#425D9A] text-white border-[#425D9A]'
+                            : 'bg-white text-[#2B2B2B] border-[#2B2B2B]/14 hover:bg-[#FAF7F0]'
+                        }`}
+                      >
+                        <span>{opt}</span>
+                        {gender === opt && <Check className="w-4 h-4 text-[#FFD100]" />}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="pt-2">
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="w-full h-12 px-5 rounded-xl bg-[#D12730] hover:bg-[#B81F28] text-white text-sm font-bold shadow-[0_8px_18px_-8px_rgba(209,39,48,0.5)] transition-colors flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+                  >
+                    {submitting ? (
+                      <>
+                        <RefreshCw className="w-4 h-4 animate-spin" />
+                        <span>Menyimpan data…</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>{language === 'id' ? 'Buka Foto & Unduhan' : 'Open Photos & Downloads'}</span>
+                        <ArrowRight className="w-4 h-4" />
+                      </>
+                    )}
+                  </button>
+                </div>
+              </form>
+            </div>
           </div>
         )}
 
-        {/* 3. Individual Raw Photos Grid (Shown below when not already in takes tab) */}
-        {activeMediaTab !== 'takes' && files?.rawStills && files.rawStills.length > 0 && (
-          <section className="bg-white rounded-2xl border-2 sm:border-3 border-[#233958] p-6 shadow-[5px_5px_0_#233958]">
-            <div className="pb-3 border-b-2 border-[#233958]/15 mb-4">
-              <h3 className="text-base font-black text-[#233958] flex items-center gap-2">
-                <Camera className="w-4 h-4 text-[#233958]" />
-                <span>{language === 'id' ? 'Foto Raw Satuan' : 'Raw Photos'} ({files.rawStills.length} Foto)</span>
-              </h3>
-              <p className="text-xs font-bold text-[#233958]/70 mt-0.5">
-                {language === 'id' ? 'Foto asli per jepretan sebelum dipasang ke bingkai.' : 'Original single shots before frame composition.'}
-              </p>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
-              {files.rawStills.map((src, idx) => (
-                <div
-                  key={idx}
-                  className="group relative rounded-xl border-2 border-[#233958] overflow-hidden bg-white flex flex-col justify-between shadow-[3px_3px_0_#233958] hover:shadow-[4px_4px_0_#233958] transition-all"
-                >
-                  <div className="relative aspect-[4/3] w-full overflow-hidden bg-black/5">
-                    <img
-                      src={src}
-                      alt={`Raw Photo ${idx + 1}`}
-                      className="w-full h-full object-cover transition-transform group-hover:scale-105 duration-200"
-                    />
-                    <span className="absolute bottom-1.5 left-1.5 px-2 py-0.5 rounded-full bg-[#FFCF36] border border-[#233958] text-[#233958] text-[9px] font-mono font-black">
-                      Foto #{idx + 1}
-                    </span>
-                  </div>
-                  <div className="p-2.5 bg-white flex items-center justify-between border-t-2 border-[#233958]">
-                    <span className="text-[11px] font-mono font-black text-[#233958]">
-                      Take {idx + 1}
-                    </span>
-                    <a
-                      href={src}
-                      download={`raw-photo-${idx + 1}.jpg`}
-                      className="p-1.5 rounded-lg border-2 border-[#233958] bg-[#FFCF36] hover:bg-[#f5c123] text-[#233958] shadow-[1px_1px_0_#233958] transition-colors"
-                      title="Unduh foto ini"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                    </a>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </section>
-        )}
-
-        {/* 4. Individual Live Video Clips Grid (Shown below when not already in takes tab) */}
-        {activeMediaTab !== 'takes' && files?.rawVideos && files.rawVideos.length > 0 && (
-          <section className="bg-white rounded-2xl border-2 sm:border-3 border-[#233958] p-6 shadow-[5px_5px_0_#233958]">
-            <div className="pb-3 border-b-2 border-[#233958]/15 mb-4">
-              <h3 className="text-base font-black text-[#233958] flex items-center gap-2">
-                <Film className="w-4 h-4 text-[#233958]" />
-                <span>{language === 'id' ? 'Live Video Clips' : 'Live Video Takes'} ({files.rawVideos.length} Klip)</span>
-              </h3>
-              <p className="text-xs font-bold text-[#233958]/70 mt-0.5">
-                {language === 'id' ? 'Klip video live bergerak 3.2 detik per jepretan foto.' : 'Live 3.2s video clip per photo take.'}
-              </p>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
-              {files.rawVideos.map((videoSrc, idx) => (
-                <div
-                  key={idx}
-                  className="group relative rounded-xl border-2 border-[#233958] overflow-hidden bg-white flex flex-col justify-between shadow-[3px_3px_0_#233958] hover:shadow-[4px_4px_0_#233958] transition-all"
-                >
-                  <div className="relative aspect-[4/3] w-full overflow-hidden bg-black/5">
-                    <video
-                      src={videoSrc}
-                      autoPlay
-                      loop
-                      muted
-                      playsInline
-                      className="w-full h-full object-cover"
-                    />
-                    <span className="absolute bottom-1.5 left-1.5 px-2 py-0.5 rounded-full bg-[#FFCF36] border border-[#233958] text-[#233958] text-[9px] font-mono font-black">
-                      Klip #{idx + 1}
-                    </span>
-                  </div>
-                  <div className="p-2.5 bg-white flex items-center justify-between border-t-2 border-[#233958]">
-                    <span className="text-[11px] font-mono font-black text-[#233958]">
-                      Live {idx + 1}
-                    </span>
-                    <a
-                      href={videoSrc}
-                      download={`raw-video-${idx + 1}.webm`}
-                      className="p-1.5 rounded-lg border-2 border-[#233958] bg-[#FFCF36] hover:bg-[#f5c123] text-[#233958] shadow-[1px_1px_0_#233958] transition-colors"
-                      title="Unduh klip video ini"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                    </a>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </section>
-        )}
-
-        {/* AI Face Search Invitation */}
+        {/* Event Gallery Invitation */}
         {event && (
-          <div className="bg-[#FFCF36] border-2 sm:border-3 border-[#233958] rounded-2xl p-5 sm:p-6 shadow-[5px_5px_0_#233958] flex flex-col sm:flex-row items-center justify-between gap-4">
+          <div className="bg-white border border-[#2B2B2B]/10 rounded-2xl p-5 sm:p-6 shadow-2xs flex flex-col sm:flex-row items-center justify-between gap-4">
             <div className="flex items-center gap-3.5">
-              <div className="w-11 h-11 rounded-xl bg-[#233958] text-[#FFCF36] border-2 border-[#233958] flex items-center justify-center shrink-0 shadow-[2px_2px_0_#233958]">
-                <Sparkles className="w-5 h-5 text-[#FFCF36]" />
+              <div className="w-11 h-11 rounded-xl bg-[#425D9A]/10 text-[#425D9A] flex items-center justify-center shrink-0">
+                <Sparkles className="w-5 h-5" />
               </div>
               <div>
-                <h4 className="text-sm font-black text-[#233958]">
+                <h4 className="font-display text-sm sm:text-base font-bold text-[#1E2D4D]">
                   {language === 'id' ? 'Ingin mencari foto Anda lainnya di seluruh event ini?' : 'Find more of your photos across this event?'}
                 </h4>
-                <p className="text-xs font-bold text-[#233958]/80 mt-0.5">
+                <p className="text-xs text-[#5C6573] mt-0.5">
                   {language === 'id'
-                    ? 'Gunakan fitur pencarian wajah cerdas dengan swafoto untuk menemukan semua momen Anda.'
-                    : 'Use intelligent face search with a quick selfie to discover all your event memories.'}
+                    ? 'Gunakan fitur pencarian wajah dengan swafoto singkat untuk menemukan semua momen Anda.'
+                    : 'Use face search with a quick selfie to discover all your event memories.'}
                 </p>
               </div>
             </div>
 
             <Link
               href={`/events/${event.slug}`}
-              className="w-full sm:w-auto px-5 py-2.5 rounded-xl border-2 border-[#233958] bg-[#233958] hover:bg-[#1a2b40] text-white text-xs font-black uppercase tracking-wider transition-all shadow-[2px_2px_0_#233958] flex items-center justify-center gap-1.5 shrink-0"
+              className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-[#425D9A] hover:bg-[#354C82] text-white text-xs sm:text-sm font-semibold transition-colors flex items-center justify-center gap-1.5 shrink-0"
             >
               <span>{language === 'id' ? 'Buka Galeri Acara' : 'Open Event Gallery'}</span>
-              <ArrowRight className="w-3.5 h-3.5 text-[#FFCF36]" />
+              <ArrowRight className="w-4 h-4" />
             </Link>
           </div>
         )}
       </main>
-
-      {/* Footer */}
-      <footer className="mt-auto py-6 border-t-2 border-[#233958] bg-[#FFF5DC] text-center text-xs font-mono font-bold text-[#233958]">
-        <p>
-          CAM. · POWERPLAY 3.0 · COMMERCIAL PHOTOBOOTH & EVENT MEMORY VAULT
-        </p>
-      </footer>
     </div>
   );
 }
@@ -1191,10 +1966,10 @@ function ClaimPortalContent({ token }: { token: string }) {
 export default function BoothClaimPortalPage({
   params,
 }: {
-  params?: any;
+  params?: Promise<{ token: string }> | { token: string };
 }) {
   const routeParams = useParams();
-  const token = (
+  let token = (
     typeof routeParams?.token === 'string'
       ? routeParams.token
       : Array.isArray(routeParams?.token)
@@ -1202,14 +1977,23 @@ export default function BoothClaimPortalPage({
       : ''
   ).trim();
 
+  if (!token && params) {
+    if (typeof (params as any).then === 'function') {
+      const resolved = use(params as Promise<{ token: string }>);
+      token = (resolved?.token || '').trim();
+    } else if ((params as any)?.token) {
+      token = ((params as any).token || '').trim();
+    }
+  }
+
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen bg-[#FFF5DC] flex flex-col items-center justify-center p-4">
-          <div className="w-12 h-12 rounded-full border-4 border-[#233958] border-t-transparent animate-spin mb-4" />
-          <h2 className="text-base font-black text-[#233958]">Memuat galeri foto Anda…</h2>
-          <p className="text-xs font-bold text-[#233958]/70 mt-1">Menghubungkan ke sesi photobooth</p>
-        </div>
+        <StudioLoader
+          variant="fullscreen"
+          label="Memuat galeri foto Anda…"
+          caption="Menghubungkan ke sesi photobooth"
+        />
       }
     >
       <ClaimPortalContent token={token} />

@@ -9,8 +9,9 @@ import { BoothSettingsData } from '../api';
 
 export interface StoredBoothSession {
   sessionId: string;
+  paymentOrder?: import('../api').CreatePaymentOrderResponse | null;
   sessionEventId?: string;
-  step: 'idle' | 'guidance' | 'capturing' | 'review' | 'styling' | 'complete';
+  step: 'idle' | 'payment' | 'guidance' | 'capturing' | 'review' | 'styling' | 'complete';
   currentSlotIndex: number;
   capturedTakes: string[]; // Raw Full-HD PNG takes
   model2PendingTake: string | null;

@@ -11,6 +11,7 @@ import {
 import Navbar from '../../../components/Navbar';
 import UserAuthModal from '../../../components/UserAuthModal';
 import CamBoothModal from '../../../components/CamBoothModal';
+import { useConfirmation } from '../../../components/ConfirmationDialog';
 import {
   User, MediaItem, StatsResponse, getStats,
   getAllMedia, deleteMedia, API_BASE, getAuthToken
@@ -26,6 +27,7 @@ interface FileUploadState {
 
 export default function AdminUploadPage() {
   const { t, language } = useLanguage();
+  const { confirm: confirmModal, alert: alertModal } = useConfirmation();
   const [user, setUser] = useState<User | null>(null);
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [isSelfieOpen, setIsSelfieOpen] = useState(false);
@@ -160,12 +162,19 @@ export default function AdminUploadPage() {
   };
 
   const handleDeleteItem = async (id: number) => {
-    if (!confirm(language === 'id' ? `Hapus media #${id} dari basis data dan penyimpanan?` : `Delete media #${id} from database and disk?`)) return;
+    const ok = await confirmModal({
+      title: language === 'id' ? 'Hapus Media' : 'Delete Media',
+      description: language === 'id' ? `Hapus media #${id} dari basis data dan penyimpanan?` : `Delete media #${id} from database and disk?`,
+      danger: true,
+      confirmLabel: language === 'id' ? 'Hapus' : 'Delete',
+      cancelLabel: language === 'id' ? 'Batal' : 'Cancel',
+    });
+    if (!ok) return;
     try {
       await deleteMedia(id);
       fetchStatsAndRecent();
     } catch (err) {
-      alert(t('Failed to delete media item.'));
+      await alertModal(t('Failed to delete media item.'));
     }
   };
 
@@ -495,9 +504,9 @@ export default function AdminUploadPage() {
                           )}
                         </td>
                         <td className="py-2 px-4 text-right">
-                          <button
+                          <button type="button" aria-label={t("Delete media item")}
                             onClick={() => handleDeleteItem(m.id)}
-                            className="p-1 rounded-xs text-ink-muted hover:text-vermilion transition-colors"
+                            className="cam-icon-button p-1 rounded-xs text-ink-muted hover:text-vermilion transition-colors"
                             title={t("Delete media item")}
                           >
                             <Trash2 className="w-3.5 h-3.5" />

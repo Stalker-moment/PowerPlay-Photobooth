@@ -13,6 +13,7 @@ process.env.NODE_ENV = 'test';
 const { default: boothRouter } = await import('../apps/api/dist/routes/booth.js');
 const { prisma } = await import('../apps/api/dist/prisma.js');
 const { JWT_SECRET } = await import('../apps/api/dist/config.js');
+const { expectedProviderForGateway } = await import('../apps/api/dist/services/boothPaymentAccess.js');
 
 const app = express();
 app.use(express.json({ limit: '50mb' }));
@@ -24,8 +25,25 @@ const port = server.address().port;
 const BASE = `http://127.0.0.1:${port}/api/booth`;
 
 test.after(async () => {
-  server.close();
-  await prisma.$disconnect();
+  try {
+    if (orgAPrivateSessionId) {
+      await prisma.boothPayment.deleteMany({ where: { sessionId: orgAPrivateSessionId } });
+    }
+    const ids = [publicEvent?.id, privateEventA?.id].filter(Boolean);
+    if (ids.length > 0) {
+      await prisma.sessionClaim.deleteMany({ where: { eventId: { in: ids } } });
+      await prisma.event.deleteMany({ where: { id: { in: ids } } });
+    }
+    const userIds = [orgA?.id, orgB?.id].filter(Boolean);
+    if (userIds.length > 0) {
+      await prisma.user.deleteMany({ where: { id: { in: userIds } } });
+    }
+  } catch (err) {
+    console.error('Test cleanup error:', err);
+  } finally {
+    server.close();
+    await prisma.$disconnect();
+  }
 });
 
 // Fixtures
@@ -199,6 +217,22 @@ test('7. Finalize payload with excessive raw takes (> 20) is rejected with 413',
 });
 
 test('8. Legitimate finalize saves session and produces cryptographic claim token', async () => {
+  const setting = await prisma.boothSetting.findUnique({ where: { id: 'default' } });
+  const gw = setting?.paymentGateway === 'DOKU' ? 'DOKU' : 'MIDTRANS';
+  await prisma.boothPayment.upsert({
+    where: { sessionId: orgAPrivateSessionId },
+    update: { status: 'PAID', provider: expectedProviderForGateway(gw), eventId: privateEventA.id, amount: 25000, currency: 'IDR' },
+    create: {
+      sessionId: orgAPrivateSessionId,
+      eventId: privateEventA.id,
+      orderId: `TEST-${suffix}`,
+      amount: 25000,
+      currency: 'IDR',
+      status: 'PAID',
+      provider: expectedProviderForGateway(gw),
+      paidAt: new Date(),
+    },
+  });
   const validPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
   const res = await fetch(`${BASE}/session/finalize`, {

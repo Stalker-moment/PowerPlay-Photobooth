@@ -27,6 +27,7 @@ export async function cleanupExpiredMedia(options?: CleanupOptions) {
       id: true,
       thumbnailUrl: true,
       previewUrl: true,
+      originalFilename: true,
       type: true,
       isBoothMedia: true,
     },
@@ -62,6 +63,18 @@ export async function cleanupExpiredMedia(options?: CleanupOptions) {
         }
       } catch (e: any) {
         console.warn(`[Retention] Failed to unlink preview/stream ${pvName}:`, e.message);
+      }
+    }
+
+    if (item.originalFilename) {
+      const origPath = path.join(ORIGINALS_DIR, path.basename(item.originalFilename));
+      try {
+        if (fs.existsSync(origPath)) {
+          fs.unlinkSync(origPath);
+          deletedFilesCount++;
+        }
+      } catch (e: any) {
+        console.warn(`[Retention] Failed to unlink original ${item.originalFilename}:`, e.message);
       }
     }
   }

@@ -7,6 +7,7 @@ import { ORIGINALS_DIR, CHUNKS_DIR } from '../config.js';
 import { authMiddleware, requireRole, AuthRequest } from '../middleware/auth.js';
 import { validateFileSignature, assembleChunksAndHash, removeSessionChunks } from '../services/resumableUpload.js';
 import { processPhotoMedia, processVideoMedia } from '../services/storage.js';
+import { isGDriveConfigured } from '../services/gdriveService.js';
 
 const router = Router();
 
@@ -271,7 +272,7 @@ router.post('/sessions/:id/finalize', authMiddleware, async (req: AuthRequest, r
     const originalFilePath = path.join(ORIGINALS_DIR, originalFilename);
 
     // Assemble chunks sequentially with streaming SHA256 hashing
-    const { sha256 } = await assembleChunksAndHash(sessionId, session.totalChunks, originalFilePath);
+    const { sha256, totalBytes } = await assembleChunksAndHash(sessionId, session.totalChunks, originalFilePath);
 
     // Validate file magic bytes signature
     const validation = await validateFileSignature(originalFilePath);
@@ -335,6 +336,11 @@ router.post('/sessions/:id/finalize', authMiddleware, async (req: AuthRequest, r
         type: mediaType,
         thumbnailUrl: urls.thumbnailUrl,
         previewUrl: urls.previewUrl,
+        originalFilename,
+        originalName: session.filename,
+        originalMimeType: validation.detectedType || session.mimeType || null,
+        originalSize: totalBytes,
+        driveSyncStatus: isGDriveConfigured() ? 'PENDING' : 'NONE',
         aiStatus: 'PENDING',
         priority,
         sha256,

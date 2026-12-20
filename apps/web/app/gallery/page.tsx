@@ -7,17 +7,17 @@ import { useSearchParams } from 'next/navigation';
 import {
   Sparkles, Camera, Film, Image as ImageIcon, Sliders, Lock,
   Play, RefreshCw, AlertCircle, CheckCircle2, Clock, ArrowRight, Scan,
-  Download, Filter, ChevronDown, Check, UserCheck, ShieldCheck, ArrowUpDown
+  Download, Filter, ChevronDown, Check, UserCheck, ShieldCheck, ArrowUpDown, ExternalLink, HardDrive
 } from 'lucide-react';
 import Navbar from '../../components/Navbar';
+import StudioLoader from '../../components/StudioLoader';
 import UserAuthModal from '../../components/UserAuthModal';
-import CamBoothModal from '../../components/CamBoothModal';
-import QuickFaceScanModal from '../../components/QuickFaceScanModal';
+import SelfieModal from '../../components/SelfieModal';
 import VideoModal from '../../components/VideoModal';
 import LightboxModal from '../../components/LightboxModal';
 import {
   User, MediaItem, PersonalStats, getPersonalMedia, getAllMedia,
-  API_BASE, formatTimestamp
+  API_BASE, formatTimestamp, getMediaOriginalDownloadUrl
 } from '../../lib/api';
 
 function GalleryContent() {
@@ -170,8 +170,7 @@ function GalleryContent() {
       for (let i = 0; i < filteredPersonal.length; i++) {
         const item = filteredPersonal[i];
         const link = document.createElement('a');
-        link.href = `${API_BASE}${item.previewUrl || item.thumbnailUrl}`;
-        link.download = `foto-event-${item.id}.webp`;
+        link.href = item.driveDownloadUrl || getMediaOriginalDownloadUrl(item.id);
         link.target = '_blank';
         document.body.appendChild(link);
         link.click();
@@ -187,12 +186,11 @@ function GalleryContent() {
 
   /* ─── Loading state ─── */
   const Spinner = () => (
-    <div className="py-24 flex flex-col items-center gap-3 text-ink-muted">
-      <RefreshCw className="w-6 h-6 animate-spin text-vermilion" />
-      <span className="editorial-caption text-xs font-bold">
-        {t("Finding your event moments…")}
-      </span>
-    </div>
+    <StudioLoader
+      variant="section"
+      label={t("Finding your event moments…")}
+      caption="PowerPlay 3.0 · CAM."
+    />
   );
 
   /* ─── Friendly Mode Label ─── */
@@ -254,6 +252,12 @@ function GalleryContent() {
             )}
 
             <div className="flex items-center gap-1">
+              {item.driveUrl && (
+                <span className="px-1.5 py-0.5 rounded-xs bg-emerald-700/90 text-white font-mono text-[8px] font-bold border border-emerald-400/30 flex items-center gap-0.5">
+                  <HardDrive className="w-2.5 h-2.5" />
+                  <span>HD</span>
+                </span>
+              )}
               <span className="p-1 rounded-xs bg-ink/75 text-white border border-white/10">
                 {item.type === 'VIDEO' ? (
                   <Film className="w-3 h-3 text-vermilion" />
@@ -264,20 +268,22 @@ function GalleryContent() {
             </div>
           </div>
 
-          {/* Quick Hover Download Button */}
-          <button
+          {/* Quick Hover Full-Size Drive / Download Button */}
+          <button type="button" aria-label={item.driveUrl ? 'Buka Full Size di Google Drive' : t("Download photo")}
             onClick={(e) => {
               e.stopPropagation();
+              if (item.driveUrl) {
+                window.open(item.driveUrl, '_blank', 'noopener,noreferrer');
+                return;
+              }
               const link = document.createElement('a');
-              link.href = `${API_BASE}${item.previewUrl || item.thumbnailUrl}`;
-              link.download = `foto-event-${item.id}.webp`;
-              link.target = '_blank';
+              link.href = getMediaOriginalDownloadUrl(item.id);
               link.click();
             }}
-            className="absolute bottom-2 right-2 p-1.5 rounded-xs bg-ink/80 text-white hover:bg-vermilion hover:text-white transition-colors opacity-0 group-hover:opacity-100 shadow-photo border border-white/10"
-            title={t("Download photo")}
+            className="cam-icon-button absolute bottom-2 right-2 p-1.5 rounded-xs bg-ink/80 text-white hover:bg-vermilion hover:text-white transition-colors opacity-0 group-hover:opacity-100 shadow-photo border border-white/10"
+            title={item.driveUrl ? 'Buka Full Size di Google Drive' : t("Download photo")}
           >
-            <Download className="w-3 h-3" />
+            {item.driveUrl ? <ExternalLink className="w-3 h-3" /> : <Download className="w-3 h-3" />}
           </button>
 
           {/* Video Play Overlay */}
@@ -735,21 +741,18 @@ function GalleryContent() {
       />
 
       {user && (
-        <QuickFaceScanModal
-          isOpen={isQuickScanOpen}
-          onClose={() => setIsQuickScanOpen(false)}
+        <SelfieModal
+          isOpen={isQuickScanOpen || isSelfieOpen}
+          onClose={() => {
+            setIsQuickScanOpen(false);
+            setIsSelfieOpen(false);
+          }}
           user={user}
-          onSuccess={handleSelfieSuccess}
-          onOpenFullBooth={() => setIsSelfieOpen(true)}
-        />
-      )}
-
-      {user && (
-        <CamBoothModal
-          isOpen={isSelfieOpen}
-          onClose={() => setIsSelfieOpen(false)}
-          user={user}
-          onSuccess={() => handleSelfieSuccess()}
+          onSuccess={() => {
+            setIsQuickScanOpen(false);
+            setIsSelfieOpen(false);
+            handleSelfieSuccess();
+          }}
         />
       )}
 

@@ -2,8 +2,15 @@ import express, { Request, Response } from 'express';
 import crypto from 'crypto';
 import path from 'path';
 import fs from 'fs';
+import { Prisma } from '@prisma/client';
 import { prisma } from '../prisma.js';
 import { authMiddleware, optionalAuth, AuthRequest, requireRole } from '../middleware/auth.js';
+import { sendPhotoboothMemoriesEmail } from '../services/mailer.js';
+import { CLIENT_VAULT_URL, DOKU_MODE } from '../config.js';
+import { dokuReady } from '../services/doku.js';
+import { midtransReady } from '../services/midtrans.js';
+import terminalRoutes from './terminal.js';
+import { issuePaymentTicket, hasRequiredBoothPayment, activeDefaultGateway, setActiveOperatorPin } from '../services/boothPaymentAccess.js';
 import {
   initSessionDirectories,
   saveSessionFilesToDisk,
@@ -14,12 +21,28 @@ import {
   isValidPhoneNumber,
   isValidEmail,
   isValidGender,
+  transcodeToIosMp4,
+  generateBoomerangMp4,
   FinalizeSessionInput,
 } from '../services/boothSessionService.js';
+import {
+  buildPublicGallerySummary,
+  PublicPreset,
+  PublicSyncMode,
+  resolveSessionAvailableAssets,
+  syncSessionPublicVisibility,
+} from '../services/boothPublicGalleryService.js';
+
+function toIosVideoFilename(filename: string): string {
+  const base = path.basename(filename);
+  if (base.endsWith('_ios.mp4')) return base;
+  return base.replace(/\.(webm|mp4)$/i, '_ios.mp4');
+}
 
 const router = express.Router();
+router.use('/terminal', terminalRoutes);
 
-// Rate limiting map for token resolve / unlock
+// Rate limiting map for token resolve / unlock (allows venue Wi-Fi polling every 3s across multiple phones)
 const resolveThrottle = new Map<string, { count: number; resetAt: number }>();
 
 function checkResolveRateLimit(ip: string): boolean {
@@ -29,11 +52,51 @@ function checkResolveRateLimit(ip: string): boolean {
     resolveThrottle.set(ip, { count: 1, resetAt: now + 5 * 60 * 1000 });
     return true;
   }
-  if (entry.count >= 60) {
+  if (entry.count >= 300) {
     return false;
   }
   entry.count += 1;
   return true;
+}
+
+type UploadStage = 'queued' | 'uploading' | 'processing' | 'failed';
+interface UploadProgressEntry {
+  progress: number;
+  stage: UploadStage;
+  error?: string | null;
+  updatedAt: number;
+}
+const UPLOAD_PROGRESS_TTL_MS = 15 * 60 * 1000;
+const boothUploadProgressMap = new Map<string, UploadProgressEntry>();
+
+function setUploadProgressEntry(sessionId: string, entry: Omit<UploadProgressEntry, 'updatedAt'>) {
+  const now = Date.now();
+  if (boothUploadProgressMap.size > 500) {
+    for (const [k, v] of boothUploadProgressMap.entries()) {
+      if (now - v.updatedAt > UPLOAD_PROGRESS_TTL_MS) boothUploadProgressMap.delete(k);
+    }
+  }
+  boothUploadProgressMap.set(sessionId, {
+    progress: Math.max(0, Math.min(99, Math.round(entry.progress))),
+    stage: entry.stage,
+    error: entry.error ? String(entry.error).slice(0, 180) : null,
+    updatedAt: now,
+  });
+}
+
+function getUploadProgressSnapshot(sessionId: string | undefined, isMediaReady: boolean) {
+  if (isMediaReady) {
+    return { uploadProgress: 100, uploadStage: 'completed' as const, uploadError: null as string | null };
+  }
+  if (!sessionId) {
+    return { uploadProgress: 0, uploadStage: 'uploading' as const, uploadError: null as string | null };
+  }
+  const entry = boothUploadProgressMap.get(sessionId);
+  if (!entry || Date.now() - entry.updatedAt > UPLOAD_PROGRESS_TTL_MS) {
+    if (entry) boothUploadProgressMap.delete(sessionId);
+    return { uploadProgress: 0, uploadStage: 'queued' as const, uploadError: null as string | null };
+  }
+  return { uploadProgress: entry.progress, uploadStage: entry.stage, uploadError: entry.error || null };
 }
 
 async function resolveOrCreateEvent(eventId?: string, eventSlug?: string, reqUser?: { userId: string; role: string }) {
@@ -55,19 +118,19 @@ async function resolveOrCreateEvent(eventId?: string, eventSlug?: string, reqUse
     }
   }
 
-  // Public booth fallback: Always prioritize official powerplay-photobooth event
-  let fallback = await prisma.event.findUnique({
-    where: { slug: 'powerplay-photobooth' },
+  // Public booth fallback: Always prioritize official powerplay-3 event
+  let fallback = await prisma.event.findFirst({
+    where: { slug: { in: ['powerplay-3', 'powerplay-photobooth'] } },
   });
 
   if (!fallback) {
     const admin = await prisma.user.findFirst({ where: { role: 'ADMIN' } });
     fallback = await prisma.event.create({
       data: {
-        title: 'CAM. PowerPlay 3.0 Photobooth',
-        slug: 'powerplay-photobooth',
-        description: 'Acara resmi bilik foto CAM. PowerPlay 3.0. Seluruh sesi foto stand bilik tersimpan di sini.',
-        location: 'Bilik Stand Photobooth',
+        title: 'PowerPlay 3.0 — Galeri Acara',
+        slug: 'powerplay-3',
+        description: 'Dokumentasi resmi acara PowerPlay 3.0 Teknik Elektro UNS 2026.',
+        location: 'Teknik Elektro UNS',
         date: new Date(),
         isPublic: true,
         accessMode: 'PUBLIC',
@@ -100,6 +163,7 @@ router.post('/session/start', optionalAuth, async (req: AuthRequest, res: Respon
     res.status(200).json({
       success: true,
       sessionId,
+      paymentTicket: issuePaymentTicket(sessionId, event.id),
       eventId: resolvedEventId,
       eventSlug: resolvedSlug,
       mode,
@@ -130,6 +194,7 @@ router.post('/session/reserve-claim', optionalAuth, async (req: AuthRequest, res
     const { event, allowed } = await resolveOrCreateEvent(eventId, eventSlug, req.user);
     if (!event) return res.status(404).json({ error: 'Event not found.' });
     if (!allowed) return res.status(403).json({ error: 'Akses ditolak.' });
+    if (!await hasRequiredBoothPayment(sessionId, event.id)) return res.status(402).json({ error: 'Selesaikan pembayaran sesi ini sebelum menyimpan foto.' });
 
     const reserved = await reserveBoothSessionClaimRecord({
       eventId: event.id,
@@ -151,6 +216,41 @@ router.post('/session/reserve-claim', optionalAuth, async (req: AuthRequest, res
   } catch (err: any) {
     console.error('Error reserving booth claim:', err);
     res.status(500).json({ error: err.message });
+  }
+});
+
+// 1c. REPORT BACKGROUND UPLOAD PROGRESS (lightweight in-memory tracker for mobile claim portal)
+router.post('/session/upload-progress', optionalAuth, async (req: AuthRequest, res: Response) => {
+  const { sessionId, progress, stage, error } = req.body || {};
+  if (typeof sessionId !== 'string' || !/^camsess_[0-9]+_[a-f0-9]{48}$/.test(sessionId)) {
+    return res.status(400).json({ error: 'Invalid sessionId.' });
+  }
+  const allowedStages: UploadStage[] = ['queued', 'uploading', 'processing', 'failed'];
+  const normalizedStage: UploadStage = allowedStages.includes(stage) ? stage : 'uploading';
+  const numericProgress = typeof progress === 'number' && Number.isFinite(progress) ? progress : 0;
+
+  try {
+    const existingClaim = await prisma.sessionClaim.findFirst({
+      where: { metadata: { path: ['sessionId'], equals: sessionId } },
+      select: { id: true, metadata: true },
+    });
+    if (!existingClaim) {
+      return res.status(404).json({ error: 'Session not found.' });
+    }
+    const meta = (existingClaim.metadata as any) || {};
+    if (meta.uploadStatus === 'COMPLETED') {
+      boothUploadProgressMap.delete(sessionId);
+      return res.status(200).json({ success: true, uploadProgress: 100, uploadStage: 'completed' });
+    }
+    setUploadProgressEntry(sessionId, {
+      progress: numericProgress,
+      stage: normalizedStage,
+      error: normalizedStage === 'failed' ? String(error || 'Unggahan terganggu') : null,
+    });
+    return res.status(200).json({ success: true });
+  } catch (err: any) {
+    console.warn('Error updating upload progress:', err?.message || err);
+    return res.status(500).json({ error: 'Failed to update progress.' });
   }
 });
 
@@ -238,6 +338,7 @@ router.post('/session/finalize', optionalAuth, async (req: AuthRequest, res: Res
       return res.status(403).json({ error: 'Akses ditolak: Anda tidak memiliki izin untuk menyimpan sesi pada acara ini.' });
     }
 
+    if (!await hasRequiredBoothPayment(sessionId, event.id)) return res.status(402).json({ error: 'Selesaikan pembayaran sesi ini sebelum menyimpan foto.' });
     const paths = initSessionDirectories(event.slug, sessionId);
 
     // Check if session was already finalized (idempotent retry)
@@ -267,7 +368,8 @@ router.post('/session/finalize', optionalAuth, async (req: AuthRequest, res: Res
       });
     }
 
-    // Save all assets to disk
+    // Save all assets to disk (body fully received; server now writes files & transcodes iOS MP4/boomerang)
+    setUploadProgressEntry(sessionId, { progress: 82, stage: 'processing', error: null });
     const savedFiles = await saveSessionFilesToDisk(
       {
         eventId: event.id,
@@ -322,6 +424,8 @@ router.post('/session/finalize', optionalAuth, async (req: AuthRequest, res: Res
       });
     }
 
+    boothUploadProgressMap.delete(sessionId);
+
     res.status(200).json({
       success: true,
       sessionId,
@@ -335,6 +439,13 @@ router.post('/session/finalize', optionalAuth, async (req: AuthRequest, res: Res
       uploadStatus: 'COMPLETED',
     });
   } catch (err: any) {
+    if (typeof sessionId === 'string' && /^camsess_[0-9]+_[a-f0-9]{48}$/.test(sessionId)) {
+      setUploadProgressEntry(sessionId, {
+        progress: 0,
+        stage: 'failed',
+        error: err?.message || 'Gagal memproses media di server.',
+      });
+    }
     console.error('Error finalizing booth session:', err);
     res.status(500).json({ error: err.message });
   }
@@ -410,6 +521,9 @@ router.get('/session/:token', async (req: Request, res: Response) => {
     const hasFiles = Boolean(savedFiles && Object.keys(savedFiles).length > 0);
     const uploadStatus = metadata.uploadStatus || (hasFiles ? 'COMPLETED' : 'PENDING_MEDIA');
     const isMediaReady = uploadStatus === 'COMPLETED' && hasFiles;
+    const progressSnap = getUploadProgressSnapshot(metadata.sessionId, isMediaReady);
+
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
 
     // Generate direct file URLs
     const rawStills = Array.isArray(savedFiles.rawStills)
@@ -419,11 +533,27 @@ router.get('/session/:token', async (req: Request, res: Response) => {
       ? savedFiles.rawStillsFiltered.map((f: string) => `/api/booth/session/${token}/file/raw/${f}`)
       : [];
     const rawVideos = Array.isArray(savedFiles.rawVideos)
-      ? savedFiles.rawVideos.map((f: string) => `/api/booth/session/${token}/file/raw/${f}`)
+      ? savedFiles.rawVideos.map((f: string) => `/api/booth/session/${token}/file/raw/${toIosVideoFilename(f)}`)
       : [];
     const rawVideosFiltered = Array.isArray(savedFiles.rawVideosFiltered)
-      ? savedFiles.rawVideosFiltered.map((f: string) => `/api/booth/session/${token}/file/raw/${f}`)
+      ? savedFiles.rawVideosFiltered.map((f: string) => `/api/booth/session/${token}/file/raw/${toIosVideoFilename(f)}`)
       : [];
+
+    const storedPubAssets = metadata?.publicGallery?.assets;
+    const assetMediaIds: Record<string, number> = {};
+    if (storedPubAssets && typeof storedPubAssets === 'object') {
+      const candIds = Object.values(storedPubAssets)
+        .map((e: any) => Number(e?.mediaId))
+        .filter((n) => Number.isInteger(n) && n > 0);
+      if (candIds.length > 0) {
+        const liveRows = await prisma.media.findMany({ where: { id: { in: candIds } }, select: { id: true } });
+        const liveSet = new Set(liveRows.map((r) => r.id));
+        for (const [k, entry] of Object.entries(storedPubAssets)) {
+          const mid = Number((entry as any)?.mediaId);
+          if (liveSet.has(mid)) assetMediaIds[k] = mid;
+        }
+      }
+    }
 
     // Reveal asset links only after participant registration.
     res.json({
@@ -431,6 +561,10 @@ router.get('/session/:token', async (req: Request, res: Response) => {
       isUnlocked,
       uploadStatus,
       isMediaReady,
+      uploadProgress: progressSnap.uploadProgress,
+      uploadStage: progressSnap.uploadStage,
+      uploadError: progressSnap.uploadError,
+      registeredAt: metadata.registeredAt || claim.createdAt?.toISOString?.() || null,
       event: claim.event,
       sessionId: metadata.sessionId,
       metadata: {
@@ -440,6 +574,7 @@ router.get('/session/:token', async (req: Request, res: Response) => {
         filterType: metadata.filterType || 'normal',
         uploadStatus,
       },
+      assetMediaIds,
       // Participant contact details are available only to authorized event staff.
       unlockedAt: metadata.unlockedAt,
       files: (isUnlocked && isMediaReady) ? {
@@ -447,8 +582,10 @@ router.get('/session/:token', async (req: Request, res: Response) => {
         originalStripUrl: savedFiles.originalStrip ? `/api/booth/session/${token}/file/final/${savedFiles.originalStrip}` : null,
         gifUrl: savedFiles.finalGif ? `/api/booth/session/${token}/file/final/strip.gif` : null,
         originalGifUrl: savedFiles.originalGif ? `/api/booth/session/${token}/file/final/${savedFiles.originalGif}` : null,
-        webmUrl: savedFiles.finalWebm ? `/api/booth/session/${token}/file/final/${savedFiles.finalWebm}` : null,
-        originalWebmUrl: savedFiles.originalWebm ? `/api/booth/session/${token}/file/final/${savedFiles.originalWebm}` : null,
+        webmUrl: savedFiles.finalWebm ? `/api/booth/session/${token}/file/final/strip_ios.mp4` : null,
+        originalWebmUrl: savedFiles.originalWebm ? `/api/booth/session/${token}/file/final/strip_original_ios.mp4` : null,
+        boomerangUrl: savedFiles.finalWebm ? `/api/booth/session/${token}/file/final/strip_boomerang.mp4` : null,
+        originalBoomerangUrl: savedFiles.originalWebm ? `/api/booth/session/${token}/file/final/strip_original_boomerang.mp4` : null,
         rawStills,
         rawStillsFiltered,
         rawVideos,
@@ -467,30 +604,64 @@ router.get('/session/:token', async (req: Request, res: Response) => {
   }
 });
 
-// 4. UNLOCK BOOTH SESSION (Lead Capture Submission)
-router.post('/session/:token/unlock', async (req: Request, res: Response) => {
+// 4. UNLOCK BOOTH SESSION (Authenticated Account 1-Click Unlock OR Guest Lead Capture)
+router.post('/session/:token/unlock', optionalAuth, async (req: AuthRequest, res: Response) => {
   const token = req.params.token;
-  const { name, phone, email, gender } = req.body;
+  const { name, phone, email, gender, useAccount } = req.body || {};
 
   if (!token || typeof token !== 'string') {
     return res.status(400).json({ error: 'Token claim tidak valid.' });
   }
 
-  // Validate form fields
-  if (!name || typeof name !== 'string' || name.trim().length < 2) {
-    return res.status(400).json({ error: 'Nama lengkap wajib diisi minimal 2 karakter.' });
-  }
-  if (!isValidPhoneNumber(phone)) {
-    return res.status(400).json({ error: 'Nomor HP/WhatsApp tidak valid. Masukkan format yang benar (misal: 08123456789).' });
-  }
-  if (!isValidEmail(email)) {
-    return res.status(400).json({ error: 'Alamat email tidak valid.' });
-  }
-  if (!isValidGender(gender)) {
-    return res.status(400).json({ error: 'Pilih jenis kelamin yang valid (Laki-laki / Perempuan).' });
-  }
-
   try {
+    let leadName = '';
+    let leadPhone = '';
+    let leadEmail = '';
+    let leadGender = '';
+    let claimedByUserId: string | null = null;
+    let viaAccount = false;
+
+    if (req.user?.userId && (useAccount === true || (!name && !phone && !email))) {
+      // Zero-form unlock directly via logged-in PowerPlay/Photobooth account!
+      const authUser = await prisma.user.findUnique({
+        where: { id: req.user.userId },
+        select: { id: true, name: true, email: true, phoneNumber: true, gender: true },
+      });
+      if (!authUser) {
+        return res.status(401).json({ error: 'Sesi akun tidak valid. Silakan masuk ulang.' });
+      }
+      leadName = authUser.name || authUser.email.split('@')[0];
+      leadEmail = authUser.email.toLowerCase();
+      leadPhone = authUser.phoneNumber || '-';
+      leadGender =
+        authUser.gender === 'FEMALE' || authUser.gender === 'Perempuan'
+          ? 'Perempuan'
+          : authUser.gender === 'MALE' || authUser.gender === 'Laki-laki'
+          ? 'Laki-laki'
+          : 'Akun PowerPlay';
+      claimedByUserId = authUser.id;
+      viaAccount = true;
+    } else {
+      // Guest unlock: validate form fields
+      if (!name || typeof name !== 'string' || name.trim().length < 2) {
+        return res.status(400).json({ error: 'Nama lengkap wajib diisi minimal 2 karakter.' });
+      }
+      if (!isValidPhoneNumber(phone)) {
+        return res.status(400).json({ error: 'Nomor HP/WhatsApp tidak valid. Masukkan format yang benar (misal: 08123456789).' });
+      }
+      if (!isValidEmail(email)) {
+        return res.status(400).json({ error: 'Alamat email tidak valid.' });
+      }
+      if (!isValidGender(gender)) {
+        return res.status(400).json({ error: 'Pilih jenis kelamin yang valid (Laki-laki / Perempuan).' });
+      }
+      leadName = name.trim();
+      leadPhone = phone.trim();
+      leadEmail = email.trim().toLowerCase();
+      leadGender = gender.trim();
+      if (req.user?.userId) claimedByUserId = req.user.userId;
+    }
+
     const claim = await findClaimByTokenOrSession(token, { event: true });
 
     if (!claim) {
@@ -504,10 +675,12 @@ router.post('/session/:token/unlock', async (req: Request, res: Response) => {
     const currentMeta = (claim.metadata as any) || {};
     const nowIso = new Date().toISOString();
     const leadData = {
-      name: name.trim(),
-      phone: phone.trim(),
-      email: email.trim().toLowerCase(),
-      gender: gender.trim(),
+      name: leadName,
+      phone: leadPhone,
+      email: leadEmail,
+      gender: leadGender,
+      viaAccount,
+      userId: claimedByUserId,
       submittedAt: nowIso,
       consentVersion: '2026.1',
       consentTimestamp: nowIso,
@@ -524,8 +697,20 @@ router.post('/session/:token/unlock', async (req: Request, res: Response) => {
       where: { id: claim.id },
       data: {
         metadata: updatedMetadata,
+        ...(claimedByUserId ? { claimedByUserId, claimedAt: new Date() } : {}),
       },
     });
+
+    // Send digital memories email to attendee
+    if (leadData.email) {
+      const vaultBase = CLIENT_VAULT_URL || 'http://localhost:3000';
+      sendPhotoboothMemoriesEmail({
+        to: leadData.email,
+        eventTitle: claim.event?.title || 'CAM. PowerPlay 3.0 Photobooth',
+        claimUrl: `${vaultBase}/c/${token}`,
+        sessionId: claim.id,
+      }).catch((emailErr) => console.error('[Lead Claim Email Error]:', emailErr.message));
+    }
 
     const savedFiles = currentMeta.files || {};
     const rawStills = Array.isArray(savedFiles.rawStills)
@@ -535,24 +720,34 @@ router.post('/session/:token/unlock', async (req: Request, res: Response) => {
       ? savedFiles.rawStillsFiltered.map((f: string) => `/api/booth/session/${token}/file/raw/${f}`)
       : [];
     const rawVideos = Array.isArray(savedFiles.rawVideos)
-      ? savedFiles.rawVideos.map((f: string) => `/api/booth/session/${token}/file/raw/${f}`)
+      ? savedFiles.rawVideos.map((f: string) => `/api/booth/session/${token}/file/raw/${toIosVideoFilename(f)}`)
       : [];
     const rawVideosFiltered = Array.isArray(savedFiles.rawVideosFiltered)
-      ? savedFiles.rawVideosFiltered.map((f: string) => `/api/booth/session/${token}/file/raw/${f}`)
+      ? savedFiles.rawVideosFiltered.map((f: string) => `/api/booth/session/${token}/file/raw/${toIosVideoFilename(f)}`)
       : [];
 
     const hasFiles = Boolean(savedFiles && Object.keys(savedFiles).length > 0);
     const uploadStatus = currentMeta.uploadStatus || (hasFiles ? 'COMPLETED' : 'PENDING_MEDIA');
     const isMediaReady = uploadStatus === 'COMPLETED' && hasFiles;
+    const progressSnap = getUploadProgressSnapshot(currentMeta.sessionId, isMediaReady);
 
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     res.json({
       success: true,
       isUnlocked: true,
       uploadStatus,
       isMediaReady,
-      message: isMediaReady
-        ? 'Data diri berhasil disimpan! Foto Anda kini dapat diunduh.'
-        : 'Data diri berhasil disimpan! Sedang mengunggah media resolusi tinggi dari bilik foto venue...',
+      uploadProgress: progressSnap.uploadProgress,
+      uploadStage: progressSnap.uploadStage,
+      uploadError: progressSnap.uploadError,
+      registeredAt: currentMeta.registeredAt || claim.createdAt?.toISOString?.() || null,
+      message: viaAccount
+        ? isMediaReady
+          ? 'Sesi berhasil dibuka lewat akun PowerPlay! Foto Anda kini dapat diunduh.'
+          : 'Sesi berhasil dibuka lewat akun PowerPlay! Sedang mengunggah media resolusi tinggi dari bilik foto venue...'
+        : isMediaReady
+          ? 'Data diri berhasil disimpan! Foto Anda kini dapat diunduh.'
+          : 'Data diri berhasil disimpan! Sedang mengunggah media resolusi tinggi dari bilik foto venue...',
       lead: leadData,
       metadata: {
         mode: currentMeta.mode,
@@ -566,8 +761,10 @@ router.post('/session/:token/unlock', async (req: Request, res: Response) => {
         originalStripUrl: savedFiles.originalStrip ? `/api/booth/session/${token}/file/final/${savedFiles.originalStrip}` : null,
         gifUrl: savedFiles.finalGif ? `/api/booth/session/${token}/file/final/strip.gif` : null,
         originalGifUrl: savedFiles.originalGif ? `/api/booth/session/${token}/file/final/${savedFiles.originalGif}` : null,
-        webmUrl: savedFiles.finalWebm ? `/api/booth/session/${token}/file/final/${savedFiles.finalWebm}` : null,
-        originalWebmUrl: savedFiles.originalWebm ? `/api/booth/session/${token}/file/final/${savedFiles.originalWebm}` : null,
+        webmUrl: savedFiles.finalWebm ? `/api/booth/session/${token}/file/final/strip_ios.mp4` : null,
+        originalWebmUrl: savedFiles.originalWebm ? `/api/booth/session/${token}/file/final/strip_original_ios.mp4` : null,
+        boomerangUrl: savedFiles.finalWebm ? `/api/booth/session/${token}/file/final/strip_boomerang.mp4` : null,
+        originalBoomerangUrl: savedFiles.originalWebm ? `/api/booth/session/${token}/file/final/strip_original_boomerang.mp4` : null,
         rawStills,
         rawStillsFiltered,
         rawVideos,
@@ -577,7 +774,47 @@ router.post('/session/:token/unlock', async (req: Request, res: Response) => {
     });
   } catch (err: any) {
     console.error('Error unlocking booth session:', err);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: 'Gagal membuka sesi foto. Silakan coba lagi.' });
+  }
+});
+
+// 4b. SEND SOFT-FILE LINK TO PARTICIPANT EMAIL (Unlocked session convenience)
+router.post('/session/:token/send-email', async (req: Request, res: Response) => {
+  const token = String(req.params.token || '').trim();
+  const email = String(req.body?.email || '').trim().toLowerCase();
+
+  if (!token) {
+    return res.status(400).json({ error: 'Token sesi tidak valid.' });
+  }
+  if (!isValidEmail(email)) {
+    return res.status(400).json({ error: 'Alamat email tidak valid.' });
+  }
+
+  try {
+    const claim = await findClaimByTokenOrSession(token, { event: true });
+
+    if (!claim) {
+      return res.status(404).json({ error: 'Sesi photobooth tidak ditemukan.' });
+    }
+    if (claim.status === 'REVOKED' || claim.status === 'EXPIRED' || claim.expiresAt <= new Date()) {
+      return res.status(410).json({ error: 'Masa berlaku tautan foto telah berakhir.' });
+    }
+
+    const vaultBase = (CLIENT_VAULT_URL || 'http://localhost:3001').replace(/\/$/, '');
+    await sendPhotoboothMemoriesEmail({
+      to: email,
+      eventTitle: claim.event?.title || 'CAM. PowerPlay 3.0 Photobooth',
+      claimUrl: `${vaultBase}/c/${token}`,
+      sessionId: claim.id,
+    });
+
+    res.json({
+      success: true,
+      message: `Tautan galeri berhasil dikirim ke ${email}.`,
+    });
+  } catch (err: any) {
+    console.error('[Send Session Email Error]:', err);
+    res.status(500).json({ error: err?.message || 'Gagal mengirim tautan ke email.' });
   }
 });
 
@@ -623,13 +860,32 @@ router.get('/session/:token/file/:folder/:filename', optionalAuth, async (req: A
     const safeFilename = path.basename(filename);
     const paths = getSessionStoragePaths(claim.event.slug, metadata.sessionId || claim.id);
     const targetDir = folder === 'raw' ? paths.rawDir : paths.finalDir;
-    const targetFilePath = path.join(targetDir, safeFilename);
+    let targetFilePath = path.join(targetDir, safeFilename);
+
+    // On-demand iOS H.264 MP4 & Boomerang generation (also upgrades existing sessions automatically!)
+    if (!fs.existsSync(targetFilePath) && safeFilename.endsWith('_ios.mp4')) {
+      const stem = safeFilename.slice(0, -'_ios.mp4'.length);
+      const candidates = [`${stem}.mp4`, `${stem}.webm`].map((c) => path.join(targetDir, c));
+      const src = candidates.find((c) => fs.existsSync(c));
+      if (src) {
+        const ok = await transcodeToIosMp4(src, targetFilePath);
+        if (!ok) targetFilePath = src;
+      }
+    } else if (!fs.existsSync(targetFilePath) && safeFilename.endsWith('_boomerang.mp4')) {
+      const stem = safeFilename.slice(0, -'_boomerang.mp4'.length);
+      const candidates = [`${stem}_ios.mp4`, `${stem}.mp4`, `${stem}.webm`].map((c) => path.join(targetDir, c));
+      const src = candidates.find((c) => fs.existsSync(c));
+      if (src) {
+        await generateBoomerangMp4(src, targetFilePath);
+      }
+    }
 
     if (!fs.existsSync(targetFilePath)) {
       return res.status(404).json({ error: 'File not found on disk.' });
     }
 
     // Determine MIME type
+    const actualExt = path.extname(targetFilePath).toLowerCase();
     const mimeMap: Record<string, string> = {
       '.png': 'image/png',
       '.jpg': 'image/jpeg',
@@ -641,16 +897,50 @@ router.get('/session/:token/file/:folder/:filename', optionalAuth, async (req: A
       '.json': 'application/json',
     };
 
-    res.setHeader('Content-Type', mimeMap[ext] || 'application/octet-stream');
-    res.setHeader('Cache-Control', 'private, no-store');
-    res.setHeader('Access-Control-Allow-Origin', '*');
+    const stat = fs.statSync(targetFilePath);
+    const fileSize = stat.size;
+    const contentType = mimeMap[actualExt] || 'application/octet-stream';
+    const isVideo = actualExt === '.mp4' || actualExt === '.webm';
+
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Cache-Control', isVideo ? 'private, max-age=3600' : 'private, no-store');
+    res.setHeader('Vary', 'Origin');
+    if (!res.getHeader('Access-Control-Allow-Origin')) {
+      res.setHeader('Access-Control-Allow-Origin', '*');
+    }
     res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Range');
+    res.setHeader('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges');
     if (req.query.download === '1' || req.query.download === 'true') {
       res.setHeader('Content-Disposition', `attachment; filename="${safeFilename}"`);
     } else {
       res.setHeader('Content-Disposition', `inline; filename="${safeFilename}"`);
     }
+
+    const rangeHeader = req.headers.range;
+    if (rangeHeader && fileSize > 0) {
+      const m = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader.trim());
+      if (!m) {
+        res.setHeader('Content-Range', `bytes */${fileSize}`);
+        return res.status(416).end();
+      }
+      const start = m[1] === '' ? Math.max(0, fileSize - Number(m[2])) : Number(m[1]);
+      const end = m[2] === '' ? fileSize - 1 : Math.min(fileSize - 1, Number(m[2]));
+      if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || start >= fileSize) {
+        res.setHeader('Content-Range', `bytes */${fileSize}`);
+        return res.status(416).end();
+      }
+      res.status(206);
+      res.setHeader('Content-Range', `bytes ${start}-${end}/${fileSize}`);
+      res.setHeader('Content-Length', String(end - start + 1));
+      if (req.method === 'HEAD') return res.end();
+      fs.createReadStream(targetFilePath, { start, end }).pipe(res);
+      return;
+    }
+
+    res.setHeader('Content-Length', String(fileSize));
+    if (req.method === 'HEAD') return res.end();
     fs.createReadStream(targetFilePath).pipe(res);
   } catch (err: any) {
     res.status(500).json({ error: err.message });
@@ -768,12 +1058,32 @@ export interface BoothGlobalSettings {
   captureDuration: number;
   stylingDuration: number;
   autoBurstInterval: number;
+  livePhotoDuration: number;
   defaultLayout: string;
   defaultStyle: string;
+  allowedLayouts: string[] | null;
+  allowedStyles: string[] | null;
   cameraAdapter: string;
   printerName: string | null;
   printerCopies: number;
   silentPrintEnabled: boolean;
+  isPaid: boolean;
+  price: number;
+  paymentGateway: string;
+  dokuMode: string;
+}
+
+function normalizeStringList(raw: unknown): string[] | null {
+  if (!Array.isArray(raw)) return null;
+  const cleaned = Array.from(
+    new Set(
+      raw
+        .filter((v): v is string => typeof v === 'string')
+        .map((v) => v.trim())
+        .filter((v) => v.length > 0 && v.length <= 80)
+    )
+  ).slice(0, 60);
+  return cleaned.length > 0 ? cleaned : null;
 }
 
 let activeBoothSettings: BoothGlobalSettings = {
@@ -781,12 +1091,19 @@ let activeBoothSettings: BoothGlobalSettings = {
   captureDuration: 60,
   stylingDuration: 120,
   autoBurstInterval: 4,
+  livePhotoDuration: 5,
   defaultLayout: '4-cut',
   defaultStyle: 'signature',
+  allowedLayouts: null,
+  allowedStyles: null,
   cameraAdapter: 'opencv',
   printerName: null,
   printerCopies: 1,
   silentPrintEnabled: true,
+  isPaid: false,
+  price: 25000,
+  paymentGateway: activeDefaultGateway(),
+  dokuMode: DOKU_MODE,
 };
 
 async function getDurableBoothSettings(): Promise<BoothGlobalSettings> {
@@ -795,17 +1112,34 @@ async function getDurableBoothSettings(): Promise<BoothGlobalSettings> {
       where: { id: 'default' },
     });
     if (record) {
+      const allowedLayouts = normalizeStringList((record as any).allowedLayouts);
+      const allowedStyles = normalizeStringList((record as any).allowedStyles);
+      const defaultLayout =
+        allowedLayouts && !allowedLayouts.includes(record.defaultLayout)
+          ? allowedLayouts[0]
+          : record.defaultLayout;
+      const defaultStyle =
+        allowedStyles && !allowedStyles.includes(record.defaultStyle)
+          ? allowedStyles[0]
+          : record.defaultStyle;
       activeBoothSettings = {
         mode: record.mode === 'MODEL_2' ? 'MODEL_2' : 'MODEL_1',
         captureDuration: record.captureDuration,
         stylingDuration: record.stylingDuration,
         autoBurstInterval: record.autoBurstInterval,
-        defaultLayout: record.defaultLayout,
-        defaultStyle: record.defaultStyle,
+        livePhotoDuration: (record as any).livePhotoDuration || 5,
+        defaultLayout,
+        defaultStyle,
+        allowedLayouts,
+        allowedStyles,
         cameraAdapter: record.cameraAdapter,
         printerName: record.printerName,
         printerCopies: record.printerCopies,
         silentPrintEnabled: record.silentPrintEnabled,
+        isPaid: Boolean(record.isPaid),
+        price: record.price || 25000,
+        paymentGateway: activeDefaultGateway(),
+        dokuMode: DOKU_MODE,
       };
       return activeBoothSettings;
     }
@@ -816,12 +1150,17 @@ async function getDurableBoothSettings(): Promise<BoothGlobalSettings> {
         captureDuration: 60,
         stylingDuration: 120,
         autoBurstInterval: 4,
+        livePhotoDuration: 5,
         defaultLayout: '4-cut',
         defaultStyle: 'signature',
         cameraAdapter: 'opencv',
         printerName: null,
         printerCopies: 1,
         silentPrintEnabled: true,
+        isPaid: false,
+        price: 25000,
+        paymentGateway: activeDefaultGateway(),
+        dokuMode: DOKU_MODE,
       },
     });
     activeBoothSettings = {
@@ -829,12 +1168,19 @@ async function getDurableBoothSettings(): Promise<BoothGlobalSettings> {
       captureDuration: created.captureDuration,
       stylingDuration: created.stylingDuration,
       autoBurstInterval: created.autoBurstInterval,
+      livePhotoDuration: (created as any).livePhotoDuration || 5,
       defaultLayout: created.defaultLayout,
       defaultStyle: created.defaultStyle,
+      allowedLayouts: null,
+      allowedStyles: null,
       cameraAdapter: created.cameraAdapter,
       printerName: created.printerName,
       printerCopies: created.printerCopies,
       silentPrintEnabled: created.silentPrintEnabled,
+      isPaid: created.isPaid,
+      price: created.price,
+      paymentGateway: created.paymentGateway,
+      dokuMode: DOKU_MODE,
     };
     return activeBoothSettings;
   } catch {
@@ -860,32 +1206,57 @@ router.put('/settings', authMiddleware, requireRole(['ADMIN']), async (req: Requ
     return res.status(400).json({ error: 'Mode harus MODEL_1 atau MODEL_2.' });
   }
 
+  if (updates.dokuMode !== undefined && updates.dokuMode !== DOKU_MODE) return res.status(400).json({ error: 'Mode pembayaran diatur melalui konfigurasi server.' });
+  const envGateway = activeDefaultGateway();
+  if (updates.isPaid === true) {
+    const ready = envGateway === 'MIDTRANS' ? midtransReady() : dokuReady();
+    if (!ready) {
+      return res.status(503).json({ error: 'Lengkapi konfigurasi pembayaran di server sebelum mengaktifkan sesi berbayar.' });
+    }
+  }
+
   const allowed = [
     'mode',
+    'activeEventSlug',
     'captureDuration',
     'stylingDuration',
     'autoBurstInterval',
+    'livePhotoDuration',
     'defaultLayout',
     'defaultStyle',
+    'allowedLayouts',
+    'allowedStyles',
     'cameraAdapter',
     'printerName',
     'printerCopies',
     'silentPrintEnabled',
     'operatorPin',
+    'isPaid',
+    'price',
+    'paymentGateway',
+    'dokuMode',
   ];
   if (Object.keys(updates).some(key => !allowed.includes(key))) return res.status(400).json({ error: 'Pengaturan tidak dikenal.' });
-  const limits: Record<string, [number, number]> = { captureDuration: [10, 600], stylingDuration: [10, 600], autoBurstInterval: [2, 30], printerCopies: [1, 10] };
+  const limits: Record<string, [number, number]> = { captureDuration: [10, 600], stylingDuration: [10, 600], autoBurstInterval: [2, 30], livePhotoDuration: [2, 10], printerCopies: [1, 10], price: [0, 10000000] };
   for (const [key, [min, max]] of Object.entries(limits)) {
     if (updates[key] !== undefined && (!Number.isInteger(updates[key]) || updates[key] < min || updates[key] > max)) {
       return res.status(400).json({ error: `Nilai ${key} di luar batas.` });
     }
   }
   if (updates.silentPrintEnabled !== undefined && typeof updates.silentPrintEnabled !== 'boolean') return res.status(400).json({ error: 'Pengaturan cetak tidak valid.' });
+  if (updates.isPaid !== undefined && typeof updates.isPaid !== 'boolean') return res.status(400).json({ error: 'Pengaturan status berbayar tidak valid.' });
   if (updates.operatorPin !== undefined && (typeof updates.operatorPin !== 'string' || updates.operatorPin.length < 4 || updates.operatorPin.length > 8)) {
     return res.status(400).json({ error: 'PIN Operator harus 4-8 karakter/digit.' });
   }
-  for (const key of ['defaultLayout', 'defaultStyle', 'cameraAdapter', 'printerName']) {
+  for (const key of ['defaultLayout', 'defaultStyle', 'cameraAdapter', 'printerName', 'paymentGateway', 'dokuMode']) {
     if (updates[key] !== undefined && !(key === 'printerName' && updates[key] === null) && (typeof updates[key] !== 'string' || updates[key].length > 200)) return res.status(400).json({ error: 'Pengaturan perangkat tidak valid.' });
+  }
+
+  if (updates.allowedLayouts !== undefined && updates.allowedLayouts !== null && !Array.isArray(updates.allowedLayouts)) {
+    return res.status(400).json({ error: 'Daftar layout yang diizinkan harus berupa array.' });
+  }
+  if (updates.allowedStyles !== undefined && updates.allowedStyles !== null && !Array.isArray(updates.allowedStyles)) {
+    return res.status(400).json({ error: 'Daftar border yang diizinkan harus berupa array.' });
   }
 
   const updatedData: any = {};
@@ -893,13 +1264,38 @@ router.put('/settings', authMiddleware, requireRole(['ADMIN']), async (req: Requ
   if (updates.captureDuration !== undefined) updatedData.captureDuration = Number(updates.captureDuration);
   if (updates.stylingDuration !== undefined) updatedData.stylingDuration = Number(updates.stylingDuration);
   if (updates.autoBurstInterval !== undefined) updatedData.autoBurstInterval = Number(updates.autoBurstInterval);
+  if (updates.livePhotoDuration !== undefined) updatedData.livePhotoDuration = Math.max(2, Math.min(10, Number(updates.livePhotoDuration)));
   if (updates.defaultLayout) updatedData.defaultLayout = String(updates.defaultLayout);
   if (updates.defaultStyle) updatedData.defaultStyle = String(updates.defaultStyle);
+  if (updates.allowedLayouts !== undefined) {
+    const normalized = normalizeStringList(updates.allowedLayouts);
+    updatedData.allowedLayouts = normalized === null ? Prisma.DbNull : normalized;
+  }
+  if (updates.allowedStyles !== undefined) {
+    const normalized = normalizeStringList(updates.allowedStyles);
+    updatedData.allowedStyles = normalized === null ? Prisma.DbNull : normalized;
+  }
+  if (Array.isArray(updatedData.allowedLayouts) && updatedData.allowedLayouts.length > 0) {
+    const candidateLayout = updatedData.defaultLayout || activeBoothSettings.defaultLayout;
+    if (!updatedData.allowedLayouts.includes(candidateLayout)) {
+      updatedData.defaultLayout = updatedData.allowedLayouts[0];
+    }
+  }
+  if (Array.isArray(updatedData.allowedStyles) && updatedData.allowedStyles.length > 0) {
+    const candidateStyle = updatedData.defaultStyle || activeBoothSettings.defaultStyle;
+    if (!updatedData.allowedStyles.includes(candidateStyle)) {
+      updatedData.defaultStyle = updatedData.allowedStyles[0];
+    }
+  }
   if (updates.cameraAdapter) updatedData.cameraAdapter = String(updates.cameraAdapter);
   if (updates.printerName !== undefined) updatedData.printerName = updates.printerName;
   if (updates.printerCopies !== undefined) updatedData.printerCopies = Math.max(1, Math.min(10, Number(updates.printerCopies)));
   if (updates.silentPrintEnabled !== undefined) updatedData.silentPrintEnabled = Boolean(updates.silentPrintEnabled);
-  if (updates.operatorPin !== undefined) updatedData.operatorPin = String(updates.operatorPin);
+  if (updates.isPaid !== undefined) updatedData.isPaid = Boolean(updates.isPaid);
+  if (updates.price !== undefined) updatedData.price = Math.max(0, Number(updates.price));
+  if (updates.paymentGateway) updatedData.paymentGateway = String(updates.paymentGateway).toUpperCase();
+  if (updates.dokuMode) updatedData.dokuMode = String(updates.dokuMode);
+  if (updates.operatorPin !== undefined) setActiveOperatorPin(String(updates.operatorPin));
 
   try {
     const saved = await prisma.boothSetting.upsert({
@@ -908,17 +1304,32 @@ router.put('/settings', authMiddleware, requireRole(['ADMIN']), async (req: Requ
       create: { id: 'default', ...updatedData },
     });
 
+    const savedAllowedLayouts = normalizeStringList((saved as any).allowedLayouts);
+    const savedAllowedStyles = normalizeStringList((saved as any).allowedStyles);
     const finalSettings: BoothGlobalSettings = {
       mode: saved.mode === 'MODEL_2' ? 'MODEL_2' : 'MODEL_1',
       captureDuration: saved.captureDuration,
       stylingDuration: saved.stylingDuration,
       autoBurstInterval: saved.autoBurstInterval,
-      defaultLayout: saved.defaultLayout,
-      defaultStyle: saved.defaultStyle,
+      livePhotoDuration: (saved as any).livePhotoDuration || 5,
+      defaultLayout:
+        savedAllowedLayouts && !savedAllowedLayouts.includes(saved.defaultLayout)
+          ? savedAllowedLayouts[0]
+          : saved.defaultLayout,
+      defaultStyle:
+        savedAllowedStyles && !savedAllowedStyles.includes(saved.defaultStyle)
+          ? savedAllowedStyles[0]
+          : saved.defaultStyle,
+      allowedLayouts: savedAllowedLayouts,
+      allowedStyles: savedAllowedStyles,
       cameraAdapter: saved.cameraAdapter,
       printerName: saved.printerName,
       printerCopies: saved.printerCopies,
       silentPrintEnabled: saved.silentPrintEnabled,
+      isPaid: Boolean(saved.isPaid),
+      price: saved.price ?? 25000,
+      paymentGateway: activeDefaultGateway(),
+      dokuMode: DOKU_MODE,
     };
     activeBoothSettings = finalSettings;
 
@@ -946,11 +1357,31 @@ router.get('/history', authMiddleware, requireRole(['ADMIN', 'ORGANIZER']), asyn
       },
     });
 
+    // Batch-verify live published Media IDs so /portal/sessions stays synchronized if an item was deleted from gallery
+    const candidateMediaIds = new Set<number>();
+    for (const c of claims) {
+      const assetsMap = (c.metadata as any)?.publicGallery?.assets;
+      if (assetsMap && typeof assetsMap === 'object') {
+        for (const entry of Object.values(assetsMap) as Array<{ mediaId?: unknown }>) {
+          const mid = Number(entry?.mediaId);
+          if (Number.isInteger(mid) && mid > 0) candidateMediaIds.add(mid);
+        }
+      }
+    }
+    const existingPublicRows =
+      candidateMediaIds.size > 0
+        ? await prisma.media.findMany({
+            where: { id: { in: Array.from(candidateMediaIds) } },
+            select: { id: true },
+          })
+        : [];
+    const liveMediaIds = new Set<number>(existingPublicRows.map((r) => r.id));
+
     const history = claims.map((c) => {
       const meta = (c.metadata as any) || {};
       const savedFiles = meta.files || {};
       const sessionId = meta.sessionId || c.id;
-      const eventSlug = c.event?.slug || 'powerplay-photobooth';
+      const eventSlug = c.event?.slug || 'powerplay-3';
       const paths = getSessionStoragePaths(eventSlug, sessionId);
 
       let diskRawStills: string[] = [];
@@ -978,8 +1409,8 @@ router.get('/history', authMiddleware, requireRole(['ADMIN', 'ORGANIZER']), asyn
               url: `/api/booth/session/${sessionId}/file/final/${f}`,
             });
             if (f === 'strip_original.png') diskOriginalStrip = 'strip_original.png';
-            if (f === 'strip.mp4' || f === 'strip.webm') diskFinalWebm = f;
-            if (f === 'strip_original.mp4' || f === 'strip_original.webm') diskOrigWebm = f;
+            if (f === 'strip_ios.mp4' || f === 'strip.mp4' || f === 'strip.webm') diskFinalWebm = f;
+            if (f === 'strip_original_ios.mp4' || f === 'strip_original.mp4' || f === 'strip_original.webm') diskOrigWebm = f;
             if (f === 'strip.gif') diskFinalGif = 'strip.gif';
             if (f === 'strip_original.gif') diskOrigGif = 'strip_original.gif';
           }
@@ -1009,6 +1440,19 @@ router.get('/history', authMiddleware, requireRole(['ADMIN', 'ORGANIZER']), asyn
       const effectiveOrigWebm = savedFiles.originalWebm || diskOrigWebm;
       const effectiveOrigGif = savedFiles.originalGif || diskOrigGif;
 
+      const mergedRawStills: string[] =
+        savedFiles.rawStills && savedFiles.rawStills.length > 0 ? savedFiles.rawStills : diskRawStills;
+      const mergedRawStillsFiltered: string[] =
+        savedFiles.rawStillsFiltered && savedFiles.rawStillsFiltered.length > 0
+          ? savedFiles.rawStillsFiltered
+          : diskRawStillsFiltered;
+      const mergedRawVideos: string[] =
+        savedFiles.rawVideos && savedFiles.rawVideos.length > 0 ? savedFiles.rawVideos : diskRawVideos;
+      const mergedRawVideosFiltered: string[] =
+        savedFiles.rawVideosFiltered && savedFiles.rawVideosFiltered.length > 0
+          ? savedFiles.rawVideosFiltered
+          : diskRawVideosFiltered;
+
       const mergedFiles = {
         finalStrip: 'strip.png',
         originalStrip: effectiveOriginalStrip,
@@ -1016,17 +1460,38 @@ router.get('/history', authMiddleware, requireRole(['ADMIN', 'ORGANIZER']), asyn
         originalGif: effectiveOrigGif,
         finalWebm: effectiveWebm,
         originalWebm: effectiveOrigWebm,
-        rawStills: (savedFiles.rawStills && savedFiles.rawStills.length > 0) ? savedFiles.rawStills : diskRawStills,
-        rawStillsFiltered: (savedFiles.rawStillsFiltered && savedFiles.rawStillsFiltered.length > 0) ? savedFiles.rawStillsFiltered : diskRawStillsFiltered,
-        rawVideos: (savedFiles.rawVideos && savedFiles.rawVideos.length > 0) ? savedFiles.rawVideos : diskRawVideos,
-        rawVideosFiltered: (savedFiles.rawVideosFiltered && savedFiles.rawVideosFiltered.length > 0) ? savedFiles.rawVideosFiltered : diskRawVideosFiltered,
+        rawStills: mergedRawStills,
+        rawStillsFiltered: mergedRawStillsFiltered,
+        rawVideos: mergedRawVideos,
+        rawVideosFiltered: mergedRawVideosFiltered,
         allFiles: allFilesList,
       };
 
-      const stripUrl = `/api/booth/session/${sessionId}/file/final/strip.png`;
-      const videoUrl = effectiveWebm ? `/api/booth/session/${sessionId}/file/final/${effectiveWebm}` : null;
+      const hasStrip = fs.existsSync(path.join(paths.finalDir, 'strip.png'));
+      const stripUrl = hasStrip ? `/api/booth/session/${sessionId}/file/final/strip.png` : null;
+      const videoUrl = effectiveWebm ? `/api/booth/session/${sessionId}/file/final/strip_ios.mp4` : null;
+      const boomerangUrl = effectiveWebm ? `/api/booth/session/${sessionId}/file/final/strip_boomerang.mp4` : null;
       const gifUrl = effectiveGif ? `/api/booth/session/${sessionId}/file/final/strip.gif` : null;
+      const rawStillUrls = (mergedRawStillsFiltered.length > 0 ? mergedRawStillsFiltered : mergedRawStills).map(
+        (f: string) => `/api/booth/session/${sessionId}/file/raw/${f}`
+      );
+      const rawVideoUrls = (mergedRawVideosFiltered.length > 0 ? mergedRawVideosFiltered : mergedRawVideos).map(
+        (f: string) => `/api/booth/session/${sessionId}/file/raw/${toIosVideoFilename(f)}`
+      );
+      const downloadAllUrl = hasStrip ? `/api/booth/session/${sessionId}/download-all` : null;
       const claimToken = meta.claimToken || sessionId;
+      const availableAssets = resolveSessionAvailableAssets({
+        sessionId,
+        eventSlug,
+        style: meta.style,
+        createdAt: c.createdAt,
+        metadata: meta,
+      });
+      const publicGallery = buildPublicGallerySummary({
+        availableAssets,
+        metadata: meta,
+        liveMediaIds,
+      });
 
       return {
         id: c.id,
@@ -1043,9 +1508,14 @@ router.get('/history', authMiddleware, requireRole(['ADMIN', 'ORGANIZER']), asyn
         thumbnailUrl: stripUrl,
         stripUrl,
         videoUrl,
+        boomerangUrl,
         gifUrl,
+        rawStillUrls,
+        rawVideoUrls,
+        downloadAllUrl,
         claimUrl: `/c/${claimToken}`,
         createdAt: c.createdAt,
+        publicGallery,
         files: mergedFiles,
       };
     });
@@ -1054,6 +1524,8 @@ router.get('/history', authMiddleware, requireRole(['ADMIN', 'ORGANIZER']), asyn
       success: true,
       total: history.length,
       totalSessions: history.length,
+      publicSessionsCount: history.filter((h) => h.publicGallery.isPublic).length,
+      publicAssetsCount: history.reduce((acc, h) => acc + h.publicGallery.publishedCount, 0),
       history,
       sessions: history,
     });
@@ -1061,6 +1533,136 @@ router.get('/history', authMiddleware, requireRole(['ADMIN', 'ORGANIZER']), asyn
     res.status(500).json({ error: err.message });
   }
 });
+
+// 10b. TOGGLE OR SELECT PUBLIC GALLERY ASSETS FOR ONE BOOTH SESSION (Admin / Event Organizer)
+router.patch(
+  '/session/:token/public-visibility',
+  authMiddleware,
+  requireRole(['ADMIN', 'ORGANIZER']),
+  async (req: AuthRequest, res: Response) => {
+    const token = String(req.params.token || '').trim();
+    if (!token || token.length < 6) {
+      return res.status(400).json({ error: 'ID sesi photobooth tidak valid.' });
+    }
+
+    const { isPublic, assetKeys, preset, mode } = req.body || {};
+    if (
+      isPublic !== undefined &&
+      typeof isPublic !== 'boolean'
+    ) {
+      return res.status(400).json({ error: 'Parameter isPublic harus berupa boolean.' });
+    }
+    if (
+      assetKeys !== undefined &&
+      (!Array.isArray(assetKeys) || !assetKeys.every((k) => typeof k === 'string'))
+    ) {
+      return res.status(400).json({ error: 'Parameter assetKeys harus berupa array string.' });
+    }
+    const validPresets: PublicPreset[] = ['strip', 'strip_video', 'all', 'custom'];
+    if (preset !== undefined && !validPresets.includes(preset)) {
+      return res.status(400).json({ error: 'Preset aset tidak dikenali.' });
+    }
+    const validModes: PublicSyncMode[] = ['replace', 'add', 'remove'];
+    if (mode !== undefined && !validModes.includes(mode)) {
+      return res.status(400).json({ error: 'Mode sinkronisasi tidak dikenali.' });
+    }
+
+    try {
+      const result = await syncSessionPublicVisibility({
+        sessionIdOrClaimId: token,
+        isPublic,
+        assetKeys,
+        preset,
+        mode,
+        actorUserId: req.user!.userId,
+        actorRole: req.user!.role,
+        ipAddress: req.ip,
+      });
+
+      return res.json({
+        success: true,
+        ...result,
+        message: result.publicGallery.isPublic
+          ? `Tampil di galeri publik (${result.publicGallery.publishedCount} item).`
+          : 'Hasil sesi ditarik menjadi privat.',
+      });
+    } catch (err: any) {
+      const status = Number(err?.statusCode) || 500;
+      return res.status(status).json({ error: err?.message || 'Gagal memperbarui visibilitas publik sesi.' });
+    }
+  }
+);
+
+// 10c. BULK TOGGLE PUBLIC GALLERY VISIBILITY FOR MULTIPLE BOOTH SESSIONS
+router.post(
+  '/sessions/public-visibility/bulk',
+  authMiddleware,
+  requireRole(['ADMIN', 'ORGANIZER']),
+  async (req: AuthRequest, res: Response) => {
+    const { sessionIds, isPublic, preset } = req.body || {};
+    if (!Array.isArray(sessionIds) || sessionIds.length === 0) {
+      return res.status(400).json({ error: 'Pilih minimal satu sesi photobooth.' });
+    }
+    if (sessionIds.length > 100) {
+      return res.status(400).json({ error: 'Maksimal 100 sesi per pembaruan massal.' });
+    }
+    if (typeof isPublic !== 'boolean') {
+      return res.status(400).json({ error: 'Status isPublic (boolean) wajib disertakan.' });
+    }
+    const validPresets: PublicPreset[] = ['strip', 'strip_video', 'all', 'custom'];
+    const safePreset: PublicPreset = validPresets.includes(preset) ? preset : 'strip';
+
+    const uniqueSessionIds = Array.from(
+      new Set(sessionIds.map((id: unknown) => String(id || '').trim()).filter(Boolean))
+    );
+
+    let updatedSessions = 0;
+    let totalAdded = 0;
+    let totalRemoved = 0;
+    const errors: Array<{ sessionId: string; error: string }> = [];
+    const results: Array<{ sessionId: string; publicGallery: any }> = [];
+
+    for (const sid of uniqueSessionIds) {
+      try {
+        const resItem = await syncSessionPublicVisibility({
+          sessionIdOrClaimId: sid,
+          isPublic,
+          preset: isPublic ? safePreset : undefined,
+          mode: 'replace',
+          actorUserId: req.user!.userId,
+          actorRole: req.user!.role,
+          ipAddress: req.ip,
+        });
+        updatedSessions++;
+        totalAdded += resItem.addedCount;
+        totalRemoved += resItem.removedCount;
+        results.push({ sessionId: resItem.sessionId, publicGallery: resItem.publicGallery });
+      } catch (err: any) {
+        errors.push({ sessionId: sid, error: err?.message || 'Gagal diproses' });
+      }
+    }
+
+    if (updatedSessions === 0 && errors.length > 0) {
+      return res.status(400).json({
+        success: false,
+        error: errors[0].error,
+        errors,
+      });
+    }
+
+    return res.json({
+      success: true,
+      updatedSessions,
+      addedCount: totalAdded,
+      removedCount: totalRemoved,
+      results,
+      errors,
+      message: isPublic
+        ? `${updatedSessions} sesi dipublikasikan ke galeri acara (${totalAdded} item baru).`
+        : `${updatedSessions} sesi ditarik dari galeri publik (${totalRemoved} item dihapus).`,
+    });
+  }
+);
 
 // 11. RECORD PHYSICAL PRINT JOB
 router.post('/print-job', authMiddleware, requireRole(['ADMIN', 'ORGANIZER']), async (req: AuthRequest, res: Response) => {
@@ -1093,12 +1695,27 @@ router.post('/print-job', authMiddleware, requireRole(['ADMIN', 'ORGANIZER']), a
         });
       }
 
+      const meta = (matchingClaim.metadata as any) || {};
+      const stripDiskPath = path.join(getSessionStoragePaths(meta?.eventSlug || '', sessionId).finalDir, 'strip.png');
+      const hasStripFile = fs.existsSync(stripDiskPath);
+      const sessionLayout = typeof meta.layout === 'string' && meta.layout ? meta.layout : 'a5-collage';
+      const printLayout =
+        sessionLayout === '4-cut'
+          ? 'strip_2x6'
+          : sessionLayout.startsWith('a5')
+          ? 'paper_a5'
+          : 'card_4r';
+
       return res.json({
         success: true,
         sessionId,
         copies,
         printCount: currentPrintCount,
-        status: 'SPOOLED',
+        status: 'RECORDED',
+        layout: sessionLayout,
+        printLayout,
+        imagePath: hasStripFile ? stripDiskPath : undefined,
+        imageUrl: hasStripFile ? `/api/booth/session/${sessionId}/file/final/strip.png` : undefined,
         message: 'Perintah cetak fisik berhasil dicatat.',
       });
     }
@@ -1108,7 +1725,7 @@ router.post('/print-job', authMiddleware, requireRole(['ADMIN', 'ORGANIZER']), a
       sessionId,
       copies,
       printCount: Number(copies),
-      status: 'SPOOLED',
+      status: 'RECORDED',
       message: 'Perintah cetak fisik berhasil dicatat.',
     });
   } catch (err: any) {

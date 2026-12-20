@@ -7,26 +7,42 @@ echo.
 
 cd /d "%~dp0\.."
 
-:: 1. Check & start PM2 processes if needed
-echo [*] Memeriksa status background microservices (PM2)...
-call npx pm2 ping >nul 2>&1
+:: 1. Start or reload all production PM2 microservices cleanly
+echo [*] Memastikan seluruh layanan PM2 berjalan (API, Web, AI Worker, Hardware Bridge)...
+call npx pm2 startOrReload ecosystem.config.cjs --update-env
 if %ERRORLEVEL% NEQ 0 (
-    echo [*] Menjalankan layanan PM2 (API, Web, AI Worker, Hardware Bridge)...
-    call npx pm2 start ecosystem.config.cjs
-) else (
-    echo [V] Layanan PM2 aktif. Memastikan proses online...
-    call npx pm2 resurrect >nul 2>&1
+    echo [!] Gagal menjalankan PM2. Pastikan sudah menjalankan build produksi dan pm2 terpasang.
+    pause
+    exit /b 1
 )
+call npx pm2 save >nul 2>&1
 
-:: 2. Wait for web server to be reachable
+:: 2. Wait for Backend API health check on port 4000
+echo [*] Menunggu Backend API terpadu di port 4000...
+set API_RETRIES=0
+:WAIT_API
+powershell -Command "try { $res = Invoke-WebRequest -Uri 'http://127.0.0.1:4000/api/health' -UseBasicParsing -TimeoutSec 2; if ($res.StatusCode -eq 200) { exit 0 } else { exit 1 } } catch { exit 1 }" >nul 2>&1
+if %ERRORLEVEL% NEQ 0 (
+    set /a API_RETRIES+=1
+    if %API_RETRIES% GEQ 15 (
+        echo [!] Backend API belum merespons setelah 30 detik. Lanjutkan pemeriksaan web...
+        goto WAIT_SERVER_INIT
+    )
+    timeout /t 2 /nobreak >nul
+    goto WAIT_API
+)
+echo [V] Backend API siap!
+
+:WAIT_SERVER_INIT
+:: 3. Wait for Photobooth Web UI on port 3000
 echo [*] Menunggu web server bilik foto di port 3000...
 set RETRIES=0
 :WAIT_SERVER
-powershell -Command "try { $res = Invoke-WebRequest -Uri 'http://localhost:3000/photobooth' -UseBasicParsing -TimeoutSec 2; if ($res.StatusCode -eq 200) { exit 0 } else { exit 1 } } catch { exit 1 }" >nul 2>&1
+powershell -Command "try { $res = Invoke-WebRequest -Uri 'http://127.0.0.1:3000/photobooth' -UseBasicParsing -TimeoutSec 2; if ($res.StatusCode -eq 200) { exit 0 } else { exit 1 } } catch { exit 1 }" >nul 2>&1
 if %ERRORLEVEL% NEQ 0 (
     set /a RETRIES+=1
     if %RETRIES% GEQ 15 (
-        echo [!] Server belum siap setelah 30 detik, melanjutkan membuka browser...
+        echo [!] Server bilik foto belum siap setelah 30 detik, tetap membuka browser...
         goto LAUNCH_BROWSER
     )
     timeout /t 2 /nobreak >nul
@@ -35,7 +51,7 @@ if %ERRORLEVEL% NEQ 0 (
 echo [V] Bilik foto photobooth siap!
 
 :LAUNCH_BROWSER
-:: 3. Detect Chrome or Edge
+:: 4. Detect Chrome or Edge
 set BROWSER_EXE=
 if exist "%ProgramFiles%\Google\Chrome\Application\chrome.exe" (
     set "BROWSER_EXE=%ProgramFiles%\Google\Chrome\Application\chrome.exe"
@@ -55,12 +71,11 @@ if "%BROWSER_EXE%"=="" (
     exit /b 0
 )
 
-echo [*] Membuka bilik foto layar penuh (Lockdown Kiosk Mode)...
+echo [*] Membuka bilik foto layar penuh (Lockdown Kiosk Mode + Silent Browser Print)...
 echo     Path: "%BROWSER_EXE%"
 start "" "%BROWSER_EXE%" --kiosk --app=http://localhost:3000/photobooth --disable-pinch --overscroll-history-navigation=0 --no-first-run --disable-features=TranslateUI --kiosk-printing --user-data-dir="%TEMP%\cam-kiosk-session"
 
 echo.
 echo [V] Kiosk Photobooth telah berjalan di layar sentuh.
-echo     Gunakan Alt+F4 atau Ctrl+Shift+A untuk membuka panel operator.
+echo     Gunakan Alt+F4 untuk keluar atau Ctrl+Shift+A untuk panel operator.
 exit /b 0
-

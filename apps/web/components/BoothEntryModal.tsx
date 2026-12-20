@@ -99,9 +99,9 @@ export default function BoothEntryModal({
     >
       <div className="relative w-full max-w-xl rounded-2xl bg-white p-6 sm:p-8 shadow-2xl border border-[#BACFE6] text-[#223751] my-8">
         {/* Close Button */}
-        <button
+        <button type="button"
           onClick={onClose}
-          className="absolute right-5 top-5 rounded-full p-2 text-[#5076AE] hover:bg-[#F3F7FC] hover:text-[#223751] transition-colors"
+          className="cam-icon-button absolute right-5 top-5 rounded-full p-2 text-[#5076AE] hover:bg-[#F3F7FC] hover:text-[#223751] transition-colors"
           aria-label={t("Tutup")}
         >
           <X size={20} />

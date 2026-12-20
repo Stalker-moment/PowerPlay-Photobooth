@@ -11,7 +11,6 @@ import {
   Cookie,
   HelpCircle,
   ChevronRight,
-  Sparkles,
 } from 'lucide-react';
 import Navbar from './Navbar';
 import UserAuthModal from './UserAuthModal';
@@ -48,81 +47,78 @@ export default function InformationPage({ slug }: { slug: InfoSlug }) {
   }, [content.title]);
 
   return (
-    <div className="min-h-screen bg-[#FFF5DC] text-[#233958] flex flex-col font-sans">
-      {/* Universal PowerPlay Navbar */}
+    <div className="min-h-screen bg-[#FAF7F0] text-[#2B2B2B] flex flex-col font-sans">
       <Navbar
         user={user}
         onOpenAuth={() => setShowAuthModal(true)}
         onOpenSelfie={() => setShowSelfieModal(true)}
       />
 
-      {/* Breadcrumb Navigation */}
-      <div className="border-b-2 border-[#233958] bg-[#FFF5DC]">
-        <div className="max-w-7xl mx-auto px-6 py-3 flex items-center gap-2 text-xs font-mono text-[#233958]/70 overflow-x-auto">
-          <Link href="/" className="hover:text-[#233958] font-bold transition-colors">
+      {/* Subtle Breadcrumb */}
+      <div className="border-b border-[#2B2B2B]/8 bg-white/70">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2.5 flex items-center gap-2 text-xs text-[#5C6573] overflow-x-auto">
+          <Link href="/" className="hover:text-[#425D9A] font-medium transition-colors whitespace-nowrap">
             {t('Home')}
           </Link>
-          <ChevronRight size={13} className="text-[#233958]" />
-          <span className="text-[#233958]/60 font-bold uppercase tracking-wider">
+          <ChevronRight size={13} className="text-[#5C6573]/50 shrink-0" />
+          <span className="whitespace-nowrap">
             {language === 'id' ? 'Informasi' : 'Information'}
           </span>
-          <ChevronRight size={13} className="text-[#233958]" />
-          <span className="text-[#233958] font-black truncate">{content.title}</span>
+          <ChevronRight size={13} className="text-[#5C6573]/50 shrink-0" />
+          <span className="text-[#1E2D4D] font-semibold truncate">{content.title}</span>
         </div>
       </div>
 
-      {/* Main Content Area */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12">
-        {/* Back Link */}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-8">
         <Link
           href="/"
-          className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg border-2 border-[#233958] bg-white text-[#233958] hover:bg-[#FFFDF7] font-mono text-xs font-black uppercase tracking-wider shadow-[2px_2px_0_#233958] transition-all mb-6"
+          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-[#2B2B2B]/12 bg-white text-[#2B2B2B] hover:bg-[#FAF7F0] hover:text-[#425D9A] text-xs font-semibold transition-colors"
         >
           <ArrowLeft size={14} />
           <span>{t('Back to home')}</span>
         </Link>
 
-        {/* Hero Banner Header */}
-        <div className="bg-white rounded-3xl border-2 sm:border-3 border-[#233958] p-6 sm:p-10 shadow-[6px_6px_0_#233958] mb-8 sm:mb-10 relative overflow-hidden">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
-            <div className="max-w-3xl">
-              <div className="inline-flex items-center gap-2 px-3 py-1 bg-[#FFCF36] border border-[#233958] text-[#233958] rounded-full text-[11px] font-mono font-black uppercase tracking-wider mb-3 shadow-2xs">
+        {/* Clean Hero Banner */}
+        <div className="bg-white rounded-3xl border border-[#2B2B2B]/10 shadow-[0_14px_34px_-20px_rgba(24,34,52,0.12)] overflow-hidden relative">
+          <div className="pp-palette-bar" aria-hidden="true" />
+          <div className="p-6 sm:p-9 flex flex-col md:flex-row md:items-center justify-between gap-6">
+            <div className="max-w-3xl space-y-3">
+              <div className="inline-flex items-center gap-2 px-3 py-1 bg-[#425D9A]/10 text-[#425D9A] rounded-full text-[11px] font-bold uppercase tracking-[0.08em]">
                 {slugIcons[slug]}
-                <span>CAM. ✦ {language === 'id' ? 'KEBIJAKAN & PUSAT INFORMASI' : 'LEGAL & INFORMATION'}</span>
+                <span>CAM. · {language === 'id' ? 'Pusat Informasi & Kebijakan' : 'Legal & Information'}</span>
               </div>
-              <h1 className="text-3xl sm:text-4xl md:text-5xl font-black text-[#233958] tracking-tight leading-tight">
+              <h1 className="font-display text-3xl sm:text-4xl font-extrabold text-[#1E2D4D] tracking-tight leading-tight">
                 {content.title}
               </h1>
-              <p className="text-sm sm:text-base text-[#233958]/80 font-bold mt-3 leading-relaxed">
+              <p className="text-sm sm:text-[15px] text-[#5C6573] leading-relaxed">
                 {content.summary}
               </p>
             </div>
 
-            <div className="shrink-0 flex md:flex-col items-center md:items-end justify-between gap-2 border-t md:border-t-0 md:border-l-2 border-[#233958]/15 pt-4 md:pt-0 md:pl-6 text-right">
-              <span className="font-mono text-[10px] font-bold text-[#233958]/60 uppercase tracking-widest block">
+            <div className="shrink-0 flex md:flex-col items-center md:items-end justify-between gap-2 border-t md:border-t-0 md:border-l border-[#2B2B2B]/10 pt-4 md:pt-0 md:pl-6 text-right">
+              <span className="text-[11px] font-semibold text-[#5C6573] uppercase tracking-wider block">
                 {language === 'id' ? 'Status Kebijakan' : 'Policy Status'}
               </span>
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-100 border border-emerald-400 text-emerald-900 font-mono text-[11px] font-black">
-                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                <span>{language === 'id' ? 'Aktif & Berlaku' : 'Active & Enforced'}</span>
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold">
+                <span className="w-2 h-2 rounded-full bg-[#3EC600]" />
+                <span>{language === 'id' ? 'Informasi layanan' : 'Service information'}</span>
               </span>
-              <span className="font-mono text-[10px] text-[#233958]/70 block mt-1">
-                {t('Last updated: 5 November 2026')}
+              <span className="text-[11px] font-mono text-[#5C6573] block">
+                {language === 'id' ? 'Diperbarui: 16 November 2026' : 'Updated: 16 November 2026'}
               </span>
             </div>
           </div>
         </div>
 
-        {/* 2-Column Responsive Layout: Sticky Navigation on Left, Article Content on Right */}
+        {/* 2-Column Content */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          
-          {/* Left Column: Navigation Sidebar */}
+          {/* Sidebar */}
           <aside className="lg:col-span-4 lg:sticky lg:top-24 space-y-4">
             <nav
               aria-label={t('Information')}
-              className="bg-white rounded-2xl border-2 sm:border-3 border-[#233958] shadow-[4px_4px_0_#233958] p-3.5 sm:p-4 space-y-2"
+              className="bg-white rounded-2xl border border-[#2B2B2B]/10 shadow-2xs p-3.5 space-y-1.5"
             >
-              <span className="font-mono text-[11px] font-black uppercase tracking-wider text-[#233958] block px-2.5 py-1 border-b border-[#233958]/10 mb-2">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-[#5C6573] block px-3 py-1.5">
                 {language === 'id' ? 'Daftar Dokumen' : 'Document Index'}
               </span>
 
@@ -134,64 +130,65 @@ export default function InformationPage({ slug }: { slug: InfoSlug }) {
                     href={href}
                     key={href}
                     aria-current={isActive ? 'page' : undefined}
-                    className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border-2 transition-all text-xs font-mono font-bold ${
+                    className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl transition-colors text-xs sm:text-[13px] font-semibold ${
                       isActive
-                        ? 'bg-[#FFCF36] text-[#233958] border-[#233958] shadow-[2px_2px_0_#233958] font-black'
-                        : 'bg-[#FFFDF7] text-[#233958] border-transparent hover:border-[#233958] hover:bg-white'
+                        ? 'bg-[#425D9A] text-white'
+                        : 'text-[#2B2B2B] hover:bg-[#FAF7F0] hover:text-[#425D9A]'
                     }`}
                   >
                     <div className="flex items-center gap-2.5 truncate">
-                      <span className={isActive ? 'text-[#233958]' : 'text-[#233958]/60'}>
+                      <span className={isActive ? 'text-[#FFD100]' : 'text-[#5C6573]'}>
                         {slugIcons[itemSlug] || <FileText size={15} />}
                       </span>
                       <span className="truncate">{t(label)}</span>
                     </div>
-                    <ArrowUpRight size={14} className={isActive ? 'text-[#233958]' : 'text-[#233958]/40'} />
+                    <ArrowUpRight size={14} className={isActive ? 'text-white/80' : 'text-[#5C6573]/50'} />
                   </Link>
                 );
               })}
             </nav>
 
-            {/* Operator Trust Badge Card */}
-            <div className="bg-[#FFF5DC] rounded-2xl border-2 border-[#233958] p-4 shadow-[3px_3px_0_#233958]">
+            <div className="bg-white rounded-2xl border border-[#2B2B2B]/10 p-5 shadow-2xs">
               <div className="flex items-center gap-2 mb-2">
-                <ShieldCheck size={18} className="text-[#233958]" />
-                <span className="font-black text-xs text-[#233958] tracking-wider uppercase font-mono">
+                <div className="w-7 h-7 rounded-lg bg-[#425D9A]/10 text-[#425D9A] flex items-center justify-center">
+                  <ShieldCheck size={16} />
+                </div>
+                <span className="font-bold text-xs text-[#1E2D4D] uppercase tracking-wider">
                   CAM. Governance
                 </span>
               </div>
-              <p className="text-[11px] text-[#233958]/80 font-bold leading-relaxed font-sans">
+              <p className="text-xs text-[#5C6573] leading-relaxed">
                 {t('Managed by Electrical Engineering Students, UNS 2026.')}
               </p>
-              <div className="mt-2.5 pt-2 border-t border-[#233958]/15 text-[10px] font-mono text-[#233958]/70">
+              <div className="mt-3 pt-2.5 border-t border-[#2B2B2B]/8 text-[11px] font-mono text-[#5C6573]">
                 Solo, Jawa Tengah · Indonesia
               </div>
             </div>
           </aside>
 
-          {/* Right Column: Article / Sections Content */}
-          <article className="lg:col-span-8 space-y-5">
+          {/* Main Article */}
+          <article className="lg:col-span-8 space-y-4">
             {slug === 'help' ? (
-              // FAQ Accordion Style for Help
-              <div className="space-y-4">
+              <div className="space-y-3">
                 {content.sections.map((section, index) => (
                   <details
-                    className="group bg-white rounded-2xl border-2 sm:border-3 border-[#233958] shadow-[4px_4px_0_#233958] overflow-hidden transition-all"
+                    className="group bg-white rounded-2xl border border-[#2B2B2B]/10 shadow-2xs overflow-hidden transition-all"
                     key={section.id}
+                    id={section.id}
                     open={index === 0}
                   >
-                    <summary className="p-5 font-black text-sm sm:text-base text-[#233958] flex justify-between items-center cursor-pointer hover:bg-[#FFFDF7] select-none list-none">
+                    <summary className="p-5 font-display font-bold text-base text-[#1E2D4D] flex justify-between items-center cursor-pointer hover:bg-[#FAF7F0]/60 select-none list-none gap-4">
                       <div className="flex items-center gap-3">
-                        <span className="font-mono text-xs font-black bg-[#FFCF36] border border-[#233958] text-[#233958] w-6 h-6 rounded-md flex items-center justify-center shrink-0">
+                        <span className="font-mono text-xs font-bold bg-[#425D9A]/10 text-[#425D9A] w-7 h-7 rounded-lg flex items-center justify-center shrink-0">
                           {index + 1}
                         </span>
                         <span>{section.title}</span>
                       </div>
-                      <span className="text-[#233958] font-mono font-black text-lg transition-transform duration-200 group-open:rotate-45 ml-2 shrink-0">
+                      <span className="text-[#425D9A] font-bold text-xl leading-none transition-transform duration-200 group-open:rotate-45 shrink-0">
                         +
                       </span>
                     </summary>
-                    <div className="p-5 pt-1 text-xs sm:text-sm text-[#233958]/85 font-medium leading-relaxed border-t border-[#233958]/10 space-y-2.5 font-sans bg-[#FFFDF7]">
+                    <div className="px-5 pb-5 pt-3 text-sm text-[#5C6573] leading-relaxed border-t border-[#2B2B2B]/6 space-y-2.5 bg-[#FAF7F0]/45">
                       {section.paragraphs.map((paragraph) => (
                         <p key={paragraph}>{paragraph}</p>
                       ))}
@@ -200,23 +197,22 @@ export default function InformationPage({ slug }: { slug: InfoSlug }) {
                 ))}
               </div>
             ) : (
-              // Detailed Numbered Policy Cards
-              <div className="space-y-5">
+              <div className="space-y-4">
                 {content.sections.map((section, index) => (
                   <section
                     key={section.id}
                     id={section.id}
-                    className="bg-white rounded-2xl border-2 sm:border-3 border-[#233958] p-6 sm:p-7 shadow-[4px_4px_0_#233958] scroll-mt-24"
+                    className="bg-white rounded-2xl border border-[#2B2B2B]/10 p-6 sm:p-7 shadow-2xs scroll-mt-24"
                   >
                     <div className="flex items-start gap-3.5 mb-3">
-                      <span className="font-mono text-xs font-black bg-[#FFCF36] border border-[#233958] text-[#233958] px-2 py-0.5 rounded-lg shadow-2xs shrink-0 mt-0.5">
+                      <span className="font-mono text-xs font-bold bg-[#425D9A]/10 text-[#425D9A] px-2.5 py-1 rounded-lg shrink-0 mt-0.5">
                         {String(index + 1).padStart(2, '0')}
                       </span>
-                      <h2 className="text-base sm:text-lg font-black text-[#233958] tracking-tight">
+                      <h2 className="font-display text-lg font-bold text-[#1E2D4D] tracking-tight">
                         {section.title}
                       </h2>
                     </div>
-                    <div className="text-xs sm:text-sm text-[#233958]/80 font-medium leading-relaxed space-y-2.5 font-sans pl-0 sm:pl-10">
+                    <div className="text-sm text-[#5C6573] leading-relaxed space-y-2.5 pl-0 sm:pl-11">
                       {section.paragraphs.map((paragraph) => (
                         <p key={paragraph}>{paragraph}</p>
                       ))}
@@ -226,28 +222,27 @@ export default function InformationPage({ slug }: { slug: InfoSlug }) {
               </div>
             )}
 
-            {/* Bottom Related Navigation Deck */}
-            <div className="pt-6 border-t-2 border-[#233958]/15 grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {/* Related Navigation */}
+            <div className="pt-4 grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <Link
                 href={slug === 'privacy' ? '/terms' : '/privacy'}
-                className="p-4 bg-white hover:bg-[#FFFDF7] border-2 border-[#233958] rounded-xl font-mono text-xs font-black uppercase tracking-wider text-[#233958] shadow-[3px_3px_0_#233958] flex items-center justify-between transition-all"
+                className="p-4 bg-white hover:bg-[#FAF7F0] border border-[#2B2B2B]/10 rounded-2xl text-sm font-semibold text-[#1E2D4D] flex items-center justify-between transition-colors shadow-2xs"
               >
                 <span>{t(slug === 'privacy' ? 'Terms of use' : 'Privacy policy')}</span>
-                <ArrowUpRight size={16} />
+                <ArrowUpRight size={16} className="text-[#425D9A]" />
               </Link>
               <Link
                 href="/help"
-                className="p-4 bg-white hover:bg-[#FFFDF7] border-2 border-[#233958] rounded-xl font-mono text-xs font-black uppercase tracking-wider text-[#233958] shadow-[3px_3px_0_#233958] flex items-center justify-between transition-all"
+                className="p-4 bg-white hover:bg-[#FAF7F0] border border-[#2B2B2B]/10 rounded-2xl text-sm font-semibold text-[#1E2D4D] flex items-center justify-between transition-colors shadow-2xs"
               >
                 <span>{t('Help & contact')}</span>
-                <ArrowUpRight size={16} />
+                <ArrowUpRight size={16} className="text-[#425D9A]" />
               </Link>
             </div>
           </article>
         </div>
       </main>
 
-      {/* Auth & Selfie Modals for Navbar Actions */}
       <UserAuthModal
         isOpen={showAuthModal}
         onClose={() => setShowAuthModal(false)}

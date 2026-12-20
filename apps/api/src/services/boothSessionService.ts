@@ -1,12 +1,141 @@
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
 import { Response } from 'express';
 import { createRequire } from 'module';
+const execFileAsync = promisify(execFile);
 const require = createRequire(import.meta.url);
 const archiverPkg: any = require('archiver');
 import { EVENTS_STORAGE_DIR, CLIENT_VAULT_URL } from '../config.js';
 import { prisma } from '../prisma.js';
+
+const inFlightTranscodes = new Map<string, Promise<boolean>>();
+
+/**
+ * Transcodes any browser MediaRecorder video (WebM VP8/VP9 or fragmented MP4)
+ * into a 100% iOS Safari / iPhone / Android / Instagram-compatible H.264 MP4
+ * (Baseline 3.1, yuv420p, even dimensions, +faststart moov atom at front).
+ */
+export async function transcodeToIosMp4(inputPath: string, outputMp4Path: string): Promise<boolean> {
+  if (!fs.existsSync(inputPath)) return false;
+  if (fs.existsSync(outputMp4Path) && fs.statSync(outputMp4Path).size > 1000) return true;
+
+  const existing = inFlightTranscodes.get(outputMp4Path);
+  if (existing) return existing;
+
+  const task = (async () => {
+    const tmpPath = `${outputMp4Path}.${Date.now()}.tmp.mp4`;
+    try {
+      await execFileAsync(
+        'ffmpeg',
+        [
+          '-nostdin',
+          '-y',
+          '-i',
+          inputPath,
+          '-an',
+          '-c:v',
+          'libx264',
+          '-preset',
+          'veryfast',
+          '-crf',
+          '22',
+          '-pix_fmt',
+          'yuv420p',
+          '-profile:v',
+          'baseline',
+          '-level',
+          '3.1',
+          '-vf',
+          'scale=trunc(iw/2)*2:trunc(ih/2)*2',
+          '-r',
+          '30',
+          '-movflags',
+          '+faststart',
+          tmpPath,
+        ],
+        { timeout: 45_000, maxBuffer: 10 * 1024 * 1024 }
+      );
+      if (fs.existsSync(tmpPath) && fs.statSync(tmpPath).size > 1000) {
+        fs.renameSync(tmpPath, outputMp4Path);
+        return true;
+      }
+      return false;
+    } catch (err: any) {
+      console.warn('[booth] ffmpeg iOS MP4 transcode failed:', err?.message || err);
+      try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch {}
+      return false;
+    } finally {
+      inFlightTranscodes.delete(outputMp4Path);
+    }
+  })();
+
+  inFlightTranscodes.set(outputMp4Path, task);
+  return task;
+}
+
+/**
+ * Generates a snappy forward + reverse ping-pong Boomerang MP4 (iOS H.264 +faststart).
+ */
+export async function generateBoomerangMp4(inputPath: string, outputBoomerangPath: string): Promise<boolean> {
+  if (!fs.existsSync(inputPath)) return false;
+  if (fs.existsSync(outputBoomerangPath) && fs.statSync(outputBoomerangPath).size > 1000) return true;
+
+  const existing = inFlightTranscodes.get(outputBoomerangPath);
+  if (existing) return existing;
+
+  const task = (async () => {
+    const tmpPath = `${outputBoomerangPath}.${Date.now()}.tmp.mp4`;
+    try {
+      await execFileAsync(
+        'ffmpeg',
+        [
+          '-nostdin',
+          '-y',
+          '-i',
+          inputPath,
+          '-an',
+          '-filter_complex',
+          '[0:v]fps=24,scale=trunc(iw/2)*2:trunc(ih/2)*2,split[f][r];[r]reverse[rv];[f][rv]concat=n=2:v=1:a=0,setpts=0.72*PTS[v]',
+          '-map',
+          '[v]',
+          '-c:v',
+          'libx264',
+          '-preset',
+          'veryfast',
+          '-crf',
+          '22',
+          '-pix_fmt',
+          'yuv420p',
+          '-profile:v',
+          'baseline',
+          '-level',
+          '3.1',
+          '-movflags',
+          '+faststart',
+          tmpPath,
+        ],
+        { timeout: 60_000, maxBuffer: 10 * 1024 * 1024 }
+      );
+      if (fs.existsSync(tmpPath) && fs.statSync(tmpPath).size > 1000) {
+        fs.renameSync(tmpPath, outputBoomerangPath);
+        return true;
+      }
+      return false;
+    } catch (err: any) {
+      console.warn('[booth] ffmpeg Boomerang transcode failed:', err?.message || err);
+      try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch {}
+      return false;
+    } finally {
+      inFlightTranscodes.delete(outputBoomerangPath);
+    }
+  })();
+
+  inFlightTranscodes.set(outputBoomerangPath, task);
+  return task;
+}
 
 function buildClaimUrl(rawToken: string): string {
   const cPath = `/c/${rawToken}`;
@@ -173,32 +302,57 @@ export async function saveSessionFilesToDisk(input: FinalizeSessionInput, paths:
     }
   }
 
-  // 3. Save Final Animated Video (Filtered WebM / MP4)
+  // 3. Save Final Animated Video (Transcode to universal iOS H.264 MP4 + Boomerang MP4)
   if (input.finalWebmBase64) {
     try {
       const webmDecoded = decodeBase64Buffer(input.finalWebmBase64);
       if (webmDecoded.buffer.length > 0) {
         const ext = webmDecoded.mimeType.includes('mp4') ? 'mp4' : 'webm';
-        const webmFilename = `strip.${ext}`;
-        const webmPath = path.join(paths.finalDir, webmFilename);
-        fs.writeFileSync(webmPath, webmDecoded.buffer);
-        savedFiles.finalWebm = webmFilename;
+        const rawFilename = `strip_src.${ext}`;
+        const rawPath = path.join(paths.finalDir, rawFilename);
+        fs.writeFileSync(rawPath, webmDecoded.buffer);
+
+        const iosMp4Path = path.join(paths.finalDir, 'strip_ios.mp4');
+        const boomerangMp4Path = path.join(paths.finalDir, 'strip_boomerang.mp4');
+        const okIos = await transcodeToIosMp4(rawPath, iosMp4Path);
+        if (okIos) {
+          savedFiles.finalWebm = 'strip_ios.mp4';
+          // Also pre-generate Boomerang MP4 in background so Claim opens instantly
+          void generateBoomerangMp4(iosMp4Path, boomerangMp4Path).catch(() => {});
+          try { fs.unlinkSync(rawPath); } catch {}
+        } else {
+          const fallbackName = `strip.${ext}`;
+          fs.renameSync(rawPath, path.join(paths.finalDir, fallbackName));
+          savedFiles.finalWebm = fallbackName;
+        }
       }
     } catch (err) {
       console.warn('Could not save strip video:', err);
     }
   }
 
-  // 3b. Save Original Animated Video (if provided)
+  // 3b. Save Original Animated Video (Transcode to universal iOS H.264 MP4 + Boomerang MP4)
   if (input.originalWebmBase64) {
     try {
       const origWebmDecoded = decodeBase64Buffer(input.originalWebmBase64);
       if (origWebmDecoded.buffer.length > 0) {
         const ext = origWebmDecoded.mimeType.includes('mp4') ? 'mp4' : 'webm';
-        const origFilename = `strip_original.${ext}`;
-        const origPath = path.join(paths.finalDir, origFilename);
-        fs.writeFileSync(origPath, origWebmDecoded.buffer);
-        savedFiles.originalWebm = origFilename;
+        const rawFilename = `strip_original_src.${ext}`;
+        const rawPath = path.join(paths.finalDir, rawFilename);
+        fs.writeFileSync(rawPath, origWebmDecoded.buffer);
+
+        const iosMp4Path = path.join(paths.finalDir, 'strip_original_ios.mp4');
+        const boomerangMp4Path = path.join(paths.finalDir, 'strip_original_boomerang.mp4');
+        const okIos = await transcodeToIosMp4(rawPath, iosMp4Path);
+        if (okIos) {
+          savedFiles.originalWebm = 'strip_original_ios.mp4';
+          void generateBoomerangMp4(iosMp4Path, boomerangMp4Path).catch(() => {});
+          try { fs.unlinkSync(rawPath); } catch {}
+        } else {
+          const fallbackName = `strip_original.${ext}`;
+          fs.renameSync(rawPath, path.join(paths.finalDir, fallbackName));
+          savedFiles.originalWebm = fallbackName;
+        }
       }
     } catch (err) {
       console.warn('Could not save strip_original video:', err);
@@ -238,32 +392,50 @@ export async function saveSessionFilesToDisk(input: FinalizeSessionInput, paths:
         }
       }
 
-      // Original Video
+      // Original Video (transcode to iOS-compatible H.264 MP4)
       if (take.videoBase64) {
         try {
           const decoded = decodeBase64Buffer(take.videoBase64);
           if (decoded.buffer.length > 500) {
             const ext = decoded.mimeType.includes('mp4') ? 'mp4' : 'webm';
-            const filename = `take_${numStr}.${ext}`;
-            const filePath = path.join(paths.rawDir, filename);
-            fs.writeFileSync(filePath, decoded.buffer);
-            savedFiles.rawVideos.push(filename);
+            const rawSrc = path.join(paths.rawDir, `take_${numStr}_src.${ext}`);
+            fs.writeFileSync(rawSrc, decoded.buffer);
+            const iosFilename = `take_${numStr}_ios.mp4`;
+            const iosPath = path.join(paths.rawDir, iosFilename);
+            const ok = await transcodeToIosMp4(rawSrc, iosPath);
+            if (ok) {
+              try { fs.unlinkSync(rawSrc); } catch {}
+              savedFiles.rawVideos.push(iosFilename);
+            } else {
+              const fallbackName = `take_${numStr}.${ext}`;
+              fs.renameSync(rawSrc, path.join(paths.rawDir, fallbackName));
+              savedFiles.rawVideos.push(fallbackName);
+            }
           }
         } catch (err) {
           console.warn(`Could not save raw video take ${take.index}:`, err);
         }
       }
 
-      // Filtered Video
+      // Filtered Video (transcode to iOS-compatible H.264 MP4)
       if (take.videoFilteredBase64) {
         try {
           const decoded = decodeBase64Buffer(take.videoFilteredBase64);
           if (decoded.buffer.length > 500) {
             const ext = decoded.mimeType.includes('mp4') ? 'mp4' : 'webm';
-            const filename = `take_${numStr}_filtered.${ext}`;
-            const filePath = path.join(paths.rawDir, filename);
-            fs.writeFileSync(filePath, decoded.buffer);
-            savedFiles.rawVideosFiltered.push(filename);
+            const rawSrc = path.join(paths.rawDir, `take_${numStr}_filtered_src.${ext}`);
+            fs.writeFileSync(rawSrc, decoded.buffer);
+            const iosFilename = `take_${numStr}_filtered_ios.mp4`;
+            const iosPath = path.join(paths.rawDir, iosFilename);
+            const ok = await transcodeToIosMp4(rawSrc, iosPath);
+            if (ok) {
+              try { fs.unlinkSync(rawSrc); } catch {}
+              savedFiles.rawVideosFiltered.push(iosFilename);
+            } else {
+              const fallbackName = `take_${numStr}_filtered.${ext}`;
+              fs.renameSync(rawSrc, path.join(paths.rawDir, fallbackName));
+              savedFiles.rawVideosFiltered.push(fallbackName);
+            }
           }
         } catch (err) {
           console.warn(`Could not save filtered video take ${take.index}:`, err);

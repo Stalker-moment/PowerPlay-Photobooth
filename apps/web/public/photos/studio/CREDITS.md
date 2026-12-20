@@ -1,16 +1,14 @@
 # Studio sample photography
 
-These images are decorative sample photography, not photos from the connected event.
-Downloaded from Unsplash for the studio landing page:
+Official PowerPlay 3.0 Teknik Elektro UNS group photos (all 1400×960 JPEG, no solo/personal portraits), updated 17 December 2026:
 
-- night.jpg: https://images.unsplash.com/photo-1492684223066-81342ee5ff30
-- gathering.jpg: https://images.unsplash.com/photo-1511795409834-ef04bbd61622
-- friends.jpg: https://images.unsplash.com/photo-1528605248644-14dd04022da1
+- `gathering.jpg`: Full cohort group photo of Teknik Elektro UNS at the Fakultas Teknik UNS gate (source: `FOTO LANYARD/foto akt/_1087889.JPG`).
+- `friends.jpg`: Divisi Humas PowerPlay 3.0 group photo (source: `Powerplay_web/public/media/divisions/humas-cover.webp`, cropped cleanly without title overlay).
+- `night.jpg`: The Performers PowerPlay 3.0 group photo (source: `Powerplay_web/public/media/divisions/performers-cover.webp`, cropped cleanly without title overlay).
+- `portrait.jpg`: Divisi Fundraising PowerPlay 3.0 group photo (source: `Powerplay_web/public/media/divisions/fundraising-cover.webp`, cropped cleanly without title overlay).
+- `stage.jpg`: Divisi Logistik PowerPlay 3.0 group photo (source: `Powerplay_web/public/media/divisions/logistik-cover.webp`, cropped cleanly without title overlay).
 
-Replace these sample images with approved event photography when available.
+## Booth hero artwork
 
-
-- booth-reference.webp: https://www.chalkak-studio.com/images/home/korean-style-photo-booth-with-photo-strips.webp
-  Reference image from the user-supplied Chalkak Studio website, used for this design preview. This image belongs to Chalkak Studio; replace with approved project booth photography before public launch.
-
-- portrait.jpg: https://images.unsplash.com/photo-1494790108377-be9c29b29330 (sample portrait for frame previews; not participant media).
+- `booth-reference.png`: replacement artwork supplied by the user as `photobooth-edit.png` on 19 November 2026; original PNG preserved without re-encoding.
+- `booth-reference-original-2026-11-19.webp` (archived original, unused in UI): Chalkak Studio reference image.

@@ -40,8 +40,17 @@ export interface MediaItem {
   similarityScore?: number | null;
   confidenceScore?: number | null;
   userFeedback?: 'CONFIRMED' | 'REJECTED' | null;
+  matchSource?: 'AI_FACE' | 'MANUAL_INDEX' | 'USER_CONFIRMED';
+  isBoothMedia?: boolean;
   videoTimestamps?: number[] | null;
   isFavorited?: boolean;
+  originalName?: string | null;
+  originalSize?: number | null;
+  originalPrunedAt?: string | null;
+  driveFileId?: string | null;
+  driveUrl?: string | null;
+  driveDownloadUrl?: string | null;
+  driveSyncStatus?: string | null;
 }
 
 export interface StatsResponse {
@@ -83,6 +92,12 @@ export function setAuthSession(auth: AuthResponse): void {
       localStorage.setItem('event_auth_token', auth.token);
     }
     window.dispatchEvent(new CustomEvent('auth-changed', { detail: auth.user }));
+    // Automatically flush buffered guest gallery analytics from localStorage to the newly logged-in account
+    if (auth.token) {
+      import('./galleryAnalytics')
+        .then((mod) => mod.flushPendingGalleryAnalytics(auth.token))
+        .catch(() => {});
+    }
   } catch (e) {
     console.error('Failed to save auth session:', e);
   }
@@ -201,6 +216,20 @@ export async function updateUserProfile(data: Partial<User>): Promise<User> {
   return updatedUser;
 }
 
+// Change authenticated user password
+export async function changeUserPassword(currentPassword: string, newPassword: string): Promise<{ success: boolean; message: string }> {
+  const res = await fetch(`${API_BASE}/api/auth/change-password`, {
+    method: 'POST',
+    headers: getAuthHeaders(),
+    body: JSON.stringify({ currentPassword, newPassword }),
+  });
+  const data = await res.json().catch(() => ({ error: 'Gagal mengubah kata sandi' }));
+  if (!res.ok) {
+    throw new Error(data.error || 'Gagal mengubah kata sandi');
+  }
+  return data;
+}
+
 // Get current profile (/me)
 export async function getCurrentUser(): Promise<User> {
   const res = await fetch(`${API_BASE}/api/auth/me`, {
@@ -229,6 +258,18 @@ export async function forgotPassword(email: string): Promise<{ success: boolean;
 }
 
 // Reset password with single-use token
+export async function verifyResetPasswordToken(token: string): Promise<{
+  valid: boolean;
+  maskedEmail?: string;
+  expiresAt?: string;
+  reason?: string;
+  error?: string;
+}> {
+  const res = await fetch(`${API_BASE}/api/auth/reset-password/verify?token=${encodeURIComponent(token)}`);
+  const data = await res.json().catch(() => ({ valid: false, error: 'Gagal memverifikasi tautan pemulihan.' }));
+  return data;
+}
+
 export async function resetPassword(token: string, newPassword: string): Promise<{ success: boolean; message: string }> {
   const res = await fetch(`${API_BASE}/api/auth/reset-password`, {
     method: 'POST',
@@ -364,6 +405,18 @@ export async function uploadSelfie(userId: string, imageBlob: Blob, filename = '
   if (!res.ok) {
     throw new Error(data.error || 'Selfie verification failed');
   }
+  const currentUser = getAuthUser();
+  if (token && currentUser) {
+    setAuthSession({
+      token,
+      user: {
+        ...currentUser,
+        ...(data.user || {}),
+        hasScannedFace: true,
+        avatarUrl: data.user?.avatarUrl || `/api/user/${userId}/avatar?t=${Date.now()}`,
+      },
+    });
+  }
   return data;
 }
 
@@ -379,6 +432,7 @@ export interface PersonalMediaResponse {
   items: MediaItem[];
   locked?: boolean;
   consentRevoked?: boolean;
+  needsFaceScan?: boolean;
   code?: string;
   error?: string;
   message?: string;
@@ -494,6 +548,7 @@ export interface EventItem {
   mediaCount?: number;
   photosCount?: number;
   videosCount?: number;
+  photoboothCount?: number;
   organizer?: {
     id: string;
     name: string;
@@ -713,22 +768,79 @@ export async function removeEventMember(slug: string, userId: string): Promise<v
   }
 }
 
+export interface EventFolderItem {
+  name: string;
+  path: string;
+  totalCount: number;
+  photoCount: number;
+  videoCount: number;
+  coverUrl: string | null;
+}
+
 export async function getEventMedia(
   slug: string,
   page = 1,
-  limit = 40,
+  limit = 30,
   type?: string,
-  accessKey?: string
-): Promise<{ items: MediaItem[]; total: number; totalPages: number }> {
+  accessKey?: string,
+  options?: {
+    folder?: string;
+    q?: string;
+    sort?: 'newest' | 'oldest' | 'name_asc' | 'name_desc' | 'size_desc';
+    signal?: AbortSignal;
+  }
+): Promise<{
+  items: MediaItem[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+  hasMore: boolean;
+  folder?: string | null;
+  folders?: EventFolderItem[];
+}> {
   const params = new URLSearchParams({ page: page.toString(), limit: limit.toString() });
   if (type) params.append('type', type);
   if (accessKey) params.append('accessKey', accessKey);
+  if (options?.folder) params.append('folder', options.folder);
+  if (options?.q) params.append('q', options.q);
+  if (options?.sort) params.append('sort', options.sort);
 
   const res = await fetch(`${API_BASE}/api/events/${encodeURIComponent(slug)}/media?${params.toString()}`, {
     headers: getAuthHeaders(),
+    signal: options?.signal,
   });
   if (!res.ok) throw new Error('Failed to fetch event media');
   return res.json();
+}
+
+export async function getEventMediaItem(
+  slug: string,
+  mediaId: number,
+  accessKey?: string,
+  options?: { folder?: string; signal?: AbortSignal }
+): Promise<{ item: MediaItem; prevId: number | null; nextId: number | null }> {
+  const params = new URLSearchParams();
+  if (accessKey) params.append('accessKey', accessKey);
+  if (options?.folder) params.append('folder', options.folder);
+  const qs = params.toString();
+  const res = await fetch(
+    `${API_BASE}/api/events/${encodeURIComponent(slug)}/media/${encodeURIComponent(String(mediaId))}${qs ? `?${qs}` : ''}`,
+    {
+      headers: getAuthHeaders(),
+      signal: options?.signal,
+    }
+  );
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: 'Failed to load media item' }));
+    throw new Error(err.error || 'Failed to load media item');
+  }
+  const data = await res.json();
+  return {
+    item: data.item,
+    prevId: data.prevId ?? null,
+    nextId: data.nextId ?? null,
+  };
 }
 
 export async function getEventPersonalMedia(
@@ -772,6 +884,23 @@ export interface EventQueueResponse {
     searchable: number;
     uploaded: number;
   };
+  drive?: {
+    configured: boolean;
+    enabled: boolean;
+    authMode: 'oauth2' | 'service_account' | 'unconfigured';
+    connectedEmail: string | null;
+    rootFolderId: string | null;
+    eventDriveFolderId: string | null;
+    eventDriveFolderUrl: string | null;
+    uploaded: number;
+    pending: number;
+    uploading: number;
+    failed: number;
+    none: number;
+    skipped: number;
+    prunedCount: number;
+    bytesFreed: number;
+  };
   throughput: {
     avgPhotoSeconds: number;
     avgVideoSeconds: number;
@@ -788,9 +917,17 @@ export interface EventQueueResponse {
     type: 'PHOTO' | 'VIDEO';
     thumbnailUrl: string;
     previewUrl?: string | null;
+    originalName?: string | null;
+    originalSize?: number | null;
     aiStatus: 'PENDING' | 'PROCESSING' | 'DONE' | 'FAILED';
     aiRetries: number;
     aiError?: string | null;
+    driveSyncStatus?: 'NONE' | 'PENDING' | 'UPLOADING' | 'UPLOADED' | 'FAILED' | 'SKIPPED' | string;
+    driveUrl?: string | null;
+    driveDownloadUrl?: string | null;
+    driveSyncError?: string | null;
+    driveSyncedAt?: string | null;
+    originalPrunedAt?: string | null;
     leaseExpiresAt?: string | null;
     lockedBy?: string | null;
     createdAt: string;
@@ -903,6 +1040,22 @@ export async function getOfflineKiosks(): Promise<{ items: OfflineKioskItem[]; a
   return res.json();
 }
 
+export async function listAdminUsers(params?: { q?: string; role?: string }): Promise<User[]> {
+  const qs = new URLSearchParams();
+  if (params?.q) qs.set('q', params.q);
+  if (params?.role) qs.set('role', params.role);
+  const query = qs.toString() ? `?${qs.toString()}` : '';
+  const res = await fetch(`${API_BASE}/api/auth/admin/users${query}`, {
+    headers: getAuthHeaders(),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: 'Gagal memuat daftar pengguna' }));
+    throw new Error(err.error || 'Gagal memuat daftar pengguna');
+  }
+  const data = await res.json();
+  return Array.isArray(data.users) ? data.users : [];
+}
+
 export async function updateUserRole(userId: string, role: 'ATTENDEE' | 'ORGANIZER' | 'ADMIN'): Promise<User> {
   const res = await fetch(`${API_BASE}/api/auth/role`, {
     method: 'POST',
@@ -910,13 +1063,16 @@ export async function updateUserRole(userId: string, role: 'ATTENDEE' | 'ORGANIZ
     body: JSON.stringify({ userId, role }),
   });
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ error: 'Failed to switch role' }));
-    throw new Error(err.error || 'Failed to switch role');
+    const err = await res.json().catch(() => ({ error: 'Gagal mengubah peran pengguna' }));
+    throw new Error(err.error || 'Gagal mengubah peran pengguna');
   }
   const data = await res.json();
   if (data.user) {
-    const currentToken = getAuthToken() || data.token || '';
-    setAuthSession({ user: data.user, token: currentToken });
+    const current = getAuthUser();
+    if (current && current.id === data.user.id) {
+      const currentToken = data.token || getAuthToken() || '';
+      setAuthSession({ user: data.user, token: currentToken });
+    }
     return data.user;
   }
   return data;
@@ -1950,6 +2106,7 @@ export async function removeSharedAlbumMember(albumId: string, userId: string): 
 // ==========================================
 
 export interface BoothStartResponse {
+  paymentTicket?: string;
   success: boolean;
   sessionId: string;
   eventId?: string | null;
@@ -1983,6 +2140,10 @@ export interface BoothSessionDetail {
   isUnlocked: boolean;
   uploadStatus?: 'PENDING_MEDIA' | 'COMPLETED' | string;
   isMediaReady?: boolean;
+  uploadProgress?: number;
+  uploadStage?: 'queued' | 'uploading' | 'processing' | 'failed' | 'completed' | string;
+  uploadError?: string | null;
+  registeredAt?: string | null;
   event: {
     id: string;
     slug: string;
@@ -2002,6 +2163,7 @@ export interface BoothSessionDetail {
     filterType?: string;
     uploadStatus?: string;
   };
+  assetMediaIds?: Record<string, number>;
   files?: {
     stripUrl: string;
     originalStripUrl?: string | null;
@@ -2009,6 +2171,8 @@ export interface BoothSessionDetail {
     originalGifUrl?: string | null;
     webmUrl?: string | null;
     originalWebmUrl?: string | null;
+    boomerangUrl?: string | null;
+    originalBoomerangUrl?: string | null;
     rawStills: string[];
     rawStillsFiltered?: string[];
     rawVideos: string[];
@@ -2017,6 +2181,52 @@ export interface BoothSessionDetail {
   downloadAllUrl?: string;
   requiredFields?: string[];
   message?: string;
+}
+
+const PAYMENT_TICKET_PREFIX = 'cam-payment:';
+
+export function storePaymentTicket(sessionId: string, ticket: string): void {
+  if (!sessionId || !ticket) return;
+  const key = PAYMENT_TICKET_PREFIX + sessionId;
+  try {
+    if (typeof sessionStorage !== 'undefined') sessionStorage.setItem(key, ticket);
+  } catch {}
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const existingKeys: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith(PAYMENT_TICKET_PREFIX)) existingKeys.push(k);
+      }
+      if (existingKeys.length > 20) {
+        existingKeys.sort().slice(0, existingKeys.length - 20).forEach((k) => {
+          try { localStorage.removeItem(k); } catch {}
+        });
+      }
+      localStorage.setItem(key, ticket);
+    }
+  } catch {}
+}
+
+export function getStoredPaymentTicket(sessionId: string): string | null {
+  if (!sessionId) return null;
+  const key = PAYMENT_TICKET_PREFIX + sessionId;
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      const s = sessionStorage.getItem(key);
+      if (s) return s;
+    }
+  } catch {}
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const l = localStorage.getItem(key);
+      if (l) {
+        try { if (typeof sessionStorage !== 'undefined') sessionStorage.setItem(key, l); } catch {}
+        return l;
+      }
+    }
+  } catch {}
+  return null;
 }
 
 export async function startBoothSession(data?: {
@@ -2033,7 +2243,9 @@ export async function startBoothSession(data?: {
     const err = await res.json().catch(() => ({ error: 'Failed to start booth session' }));
     throw new Error(err.error || 'Failed to start booth session');
   }
-  return res.json();
+  const result = await res.json();
+  if (result.paymentTicket) storePaymentTicket(result.sessionId, result.paymentTicket);
+  return result;
 }
 
 export interface ReserveBoothClaimInput {
@@ -2071,6 +2283,41 @@ export async function reserveBoothClaim(data: ReserveBoothClaimInput): Promise<R
   return res.json();
 }
 
+export async function reportBoothUploadProgress(data: {
+  sessionId: string;
+  progress: number;
+  stage: 'queued' | 'uploading' | 'processing' | 'failed';
+  error?: string;
+}): Promise<void> {
+  try {
+    await fetch(`${API_BASE}/api/booth/session/upload-progress`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+  } catch {
+    // Non-critical telemetry for mobile claim progress bar
+  }
+}
+
+function parseBoothErrorResponse(rawText: string, fallback: string): string {
+  let errorMsg = fallback;
+  try {
+    const parsed = JSON.parse(rawText);
+    errorMsg = parsed.error || parsed.message || errorMsg;
+  } catch {
+    if (rawText) {
+      const match = rawText.match(/<pre[^>]*>([\s\S]*?)<\/pre>/i) || rawText.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+      if (match && match[1]) {
+        errorMsg = match[1].trim();
+      } else if (rawText.length < 300) {
+        errorMsg = rawText.replace(/<[^>]+>/g, '').trim() || errorMsg;
+      }
+    }
+  }
+  return errorMsg;
+}
+
 export async function finalizeBoothSession(data: {
   eventId?: string;
   eventSlug?: string;
@@ -2092,29 +2339,53 @@ export async function finalizeBoothSession(data: {
     videoBase64?: string;
     videoFilteredBase64?: string;
   }>;
+}, options?: {
+  onUploadProgress?: (pct: number, loaded: number, total: number) => void;
 }): Promise<BoothFinalizeResponse> {
+  const payloadStr = JSON.stringify(data);
+
+  if (options?.onUploadProgress && typeof XMLHttpRequest !== 'undefined') {
+    const onProgress = options.onUploadProgress;
+    return new Promise<BoothFinalizeResponse>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', `${API_BASE}/api/booth/session/finalize`, true);
+      xhr.setRequestHeader('Content-Type', 'application/json');
+      xhr.timeout = 180000;
+
+      xhr.upload.onprogress = (evt) => {
+        if (evt.lengthComputable && evt.total > 0) {
+          const pct = Math.min(100, Math.round((evt.loaded / evt.total) * 100));
+          onProgress(pct, evt.loaded, evt.total);
+        }
+      };
+      xhr.upload.onload = () => {
+        onProgress(100, payloadStr.length, payloadStr.length);
+      };
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          try {
+            resolve(JSON.parse(xhr.responseText || '{}'));
+          } catch {
+            reject(new Error('Respons server tidak valid saat menyimpan sesi.'));
+          }
+        } else {
+          reject(new Error(parseBoothErrorResponse(xhr.responseText || '', 'Failed to finalize booth session')));
+        }
+      };
+      xhr.onerror = () => reject(new Error('Koneksi terputus saat mengunggah foto ke server.'));
+      xhr.ontimeout = () => reject(new Error('Waktu unggah habis. Akan dicoba ulang otomatis.'));
+      xhr.send(payloadStr);
+    });
+  }
+
   const res = await fetch(`${API_BASE}/api/booth/session/finalize`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(data),
+    body: payloadStr,
   });
   if (!res.ok) {
     const rawText = await res.text().catch(() => '');
-    let errorMsg = 'Failed to finalize booth session';
-    try {
-      const parsed = JSON.parse(rawText);
-      errorMsg = parsed.error || parsed.message || errorMsg;
-    } catch {
-      if (rawText) {
-        const match = rawText.match(/<pre[^>]*>([\s\S]*?)<\/pre>/i) || rawText.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-        if (match && match[1]) {
-          errorMsg = match[1].trim();
-        } else if (rawText.length < 300) {
-          errorMsg = rawText.replace(/<[^>]+>/g, '').trim() || errorMsg;
-        }
-      }
-    }
-    throw new Error(errorMsg);
+    throw new Error(parseBoothErrorResponse(rawText, 'Failed to finalize booth session'));
   }
   return res.json();
 }
@@ -2130,6 +2401,8 @@ function resolveBoothAssetUrls(detail: BoothSessionDetail): BoothSessionDetail {
       originalGifUrl: detail.files.originalGifUrl ? absolute(detail.files.originalGifUrl) : null,
       webmUrl: detail.files.webmUrl ? absolute(detail.files.webmUrl) : null,
       originalWebmUrl: detail.files.originalWebmUrl ? absolute(detail.files.originalWebmUrl) : null,
+      boomerangUrl: detail.files.boomerangUrl ? absolute(detail.files.boomerangUrl) : null,
+      originalBoomerangUrl: detail.files.originalBoomerangUrl ? absolute(detail.files.originalBoomerangUrl) : null,
       rawStills: Array.isArray(detail.files.rawStills) ? detail.files.rawStills.map(absolute) : [],
       rawStillsFiltered: Array.isArray(detail.files.rawStillsFiltered) ? detail.files.rawStillsFiltered.map(absolute) : [],
       rawVideos: Array.isArray(detail.files.rawVideos) ? detail.files.rawVideos.map(absolute) : [],
@@ -2141,7 +2414,9 @@ function resolveBoothAssetUrls(detail: BoothSessionDetail): BoothSessionDetail {
 }
 
 export async function getBoothSession(token: string): Promise<BoothSessionDetail> {
-  const res = await fetch(`${API_BASE}/api/booth/session/${encodeURIComponent(token.trim())}`);
+  const res = await fetch(`${API_BASE}/api/booth/session/${encodeURIComponent(token.trim())}`, {
+    cache: 'no-store',
+  });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: 'Failed to retrieve booth session' }));
     throw new Error(err.error || 'Failed to retrieve booth session');
@@ -2155,7 +2430,7 @@ export async function unlockBoothSession(
 ): Promise<BoothSessionDetail> {
   const res = await fetch(`${API_BASE}/api/booth/session/${encodeURIComponent(token.trim())}/unlock`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: getAuthHeaders(),
     body: JSON.stringify(lead),
   });
   if (!res.ok) {
@@ -2163,6 +2438,67 @@ export async function unlockBoothSession(
     throw new Error(err.error || 'Failed to submit lead form');
   }
   return resolveBoothAssetUrls(await res.json());
+}
+
+export async function unlockBoothSessionWithAccount(token: string): Promise<BoothSessionDetail> {
+  const res = await fetch(`${API_BASE}/api/booth/session/${encodeURIComponent(token.trim())}/unlock`, {
+    method: 'POST',
+    headers: getAuthHeaders(),
+    body: JSON.stringify({ useAccount: true }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: 'Gagal membuka sesi dengan akun.' }));
+    throw new Error(err.error || 'Gagal membuka sesi dengan akun.');
+  }
+  return resolveBoothAssetUrls(await res.json());
+}
+
+export async function createSsoTicket(
+  targetApp: 'powerplay' | 'photobooth',
+  redirectPath?: string
+): Promise<{ ok: boolean; code: string; ssoUrl: string; expiresInSeconds: number }> {
+  const res = await fetch(`${API_BASE}/api/auth/sso/ticket`, {
+    method: 'POST',
+    headers: getAuthHeaders(),
+    body: JSON.stringify({ targetApp, redirectPath }),
+  });
+  const data = await res.json().catch(() => ({ error: 'Gagal membuat sesi SSO.' }));
+  if (!res.ok) {
+    throw new Error(data.error || 'Gagal membuat sesi SSO.');
+  }
+  return data;
+}
+
+export async function exchangeSsoCode(
+  code: string
+): Promise<{ ok: boolean; token: string; user: User; targetApp: string; redirectPath: string }> {
+  const res = await fetch(`${API_BASE}/api/auth/sso/exchange`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code }),
+  });
+  const data = await res.json().catch(() => ({ error: 'Kode SSO tidak valid atau kedaluwarsa.' }));
+  if (!res.ok || !data.token || !data.user) {
+    throw new Error(data.error || 'Kode SSO tidak valid atau kedaluwarsa.');
+  }
+  setAuthSession({ token: data.token, user: data.user });
+  return data;
+}
+
+export async function sendBoothSessionEmail(
+  token: string,
+  email: string
+): Promise<{ success: boolean; message: string }> {
+  const res = await fetch(`${API_BASE}/api/booth/session/${encodeURIComponent(token.trim())}/send-email`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: email.trim() }),
+  });
+  const data = await res.json().catch(() => ({ error: 'Gagal mengirim email.' }));
+  if (!res.ok) {
+    throw new Error(data.error || 'Gagal mengirim tautan ke email.');
+  }
+  return data;
 }
 
 export function getBoothSessionDownloadAllUrl(token: string): string {
@@ -2193,13 +2529,189 @@ export interface BoothSettingsData {
   captureDuration: number;
   stylingDuration: number;
   autoBurstInterval: number;
+  livePhotoDuration?: number;
   defaultLayout: string;
   defaultStyle: string;
+  allowedLayouts?: string[] | null;
+  allowedStyles?: string[] | null;
   cameraAdapter: string;
   printerName: string | null;
   printerCopies: number;
   silentPrintEnabled: boolean;
   operatorPin?: string;
+  isPaid?: boolean;
+  price?: number;
+  paymentGateway?: string;
+  dokuMode?: string;
+}
+
+export interface CreatePaymentOrderResponse {
+  success: boolean;
+  isPaid: boolean;
+  status: string;
+  orderId?: string;
+  amount?: number;
+  currency?: string;
+  provider?: string;
+  gateway?: 'DOKU' | 'MIDTRANS';
+  channel?: 'qris' | 'snap';
+  environment?: 'sandbox' | 'production' | string;
+  qrContent?: string | null;
+  paymentUrl?: string | null;
+  snapToken?: string | null;
+  midtrans?: {
+    clientKey: string | null;
+    snapJsUrl: string;
+  };
+  expiresAt?: string;
+  paidAt?: string;
+  message?: string;
+}
+
+export interface CheckPaymentStatusResponse {
+  success: boolean;
+  status: string;
+  provider?: string;
+  gateway?: 'DOKU' | 'MIDTRANS';
+  channel?: 'qris' | 'snap';
+  paidAt?: string;
+  amount?: number;
+  expiresAt?: string;
+}
+
+export interface PaymentConfigResponse {
+  success: boolean;
+  isPaid: boolean;
+  price: number;
+  ready: boolean;
+  environment: 'sandbox' | 'production' | string;
+  channel: 'qris' | 'snap' | string;
+  midtransClientKey?: string | null;
+  midtransSnapJsUrl?: string;
+}
+
+export async function getPaymentConfig(): Promise<PaymentConfigResponse> {
+  const res = await fetch(`${API_BASE}/api/payment/config`);
+  if (!res.ok) {
+    throw new Error('Gagal memuat konfigurasi pembayaran');
+  }
+  return res.json();
+}
+
+export async function createPaymentOrder(data: {
+  sessionId: string;
+  eventId?: string;
+  payerEmail?: string;
+}): Promise<CreatePaymentOrderResponse> {
+  const res = await fetch(`${API_BASE}/api/payment/create-order`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...data, paymentTicket: getStoredPaymentTicket(data.sessionId) }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: 'Gagal membuat pesanan pembayaran' }));
+    throw new Error(err.error || 'Gagal membuat pesanan pembayaran');
+  }
+  return res.json();
+}
+
+export async function checkPaymentStatus(orderId: string, sessionId: string): Promise<CheckPaymentStatusResponse> {
+  const res = await fetch(`${API_BASE}/api/payment/status/${encodeURIComponent(orderId)}`, { headers: { 'X-Booth-Session': sessionId } });
+  if (!res.ok) {
+    throw new Error('Gagal memeriksa status pembayaran');
+  }
+  return res.json();
+}
+
+export async function simulatePayment(orderId: string): Promise<{ success: boolean; status: string; message: string }> {
+  const res = await fetch(`${API_BASE}/api/payment/simulate/${encodeURIComponent(orderId)}`, {
+    method: 'POST',
+  });
+  if (!res.ok) {
+    throw new Error('Gagal mensimulasikan pembayaran');
+  }
+  return res.json();
+}
+
+export async function operatorBypassPayment(data: {
+  sessionId: string;
+  pin: string;
+  method: 'CASH' | 'VOUCHER';
+  note?: string;
+}): Promise<{
+  success: boolean;
+  status: string;
+  orderId: string;
+  provider: string;
+  amount: number;
+  paidAt: string;
+}> {
+  const res = await fetch(`${API_BASE}/api/payment/operator-bypass`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      ...data,
+      paymentTicket: getStoredPaymentTicket(data.sessionId),
+    }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: 'Gagal memverifikasi PIN panitia.' }));
+    throw new Error(err.error || 'Gagal memverifikasi PIN panitia.');
+  }
+  return res.json();
+}
+
+export async function sendPaymentReceipt(orderId: string, email: string): Promise<{ success: boolean; message: string }> {
+  const res = await fetch(`${API_BASE}/api/payment/send-receipt`, {
+    method: 'POST',
+    headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ orderId, email }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: 'Gagal mengirim bukti pembayaran' }));
+    throw new Error(err.error || 'Gagal mengirim bukti pembayaran');
+  }
+  return res.json();
+}
+
+export interface PaymentTransactionItem {
+  id: string;
+  sessionId: string;
+  eventId?: string | null;
+  orderId: string;
+  amount: number;
+  currency: string;
+  status: 'PENDING' | 'PAID' | 'EXPIRED' | 'FAILED' | 'CANCELLED';
+  provider: string;
+  providerReference?: string | null;
+  metadata?: {
+    gateway?: string;
+    channel?: string;
+    environment?: string;
+  } | null;
+  payerEmail?: string | null;
+  paidAt?: string | null;
+  expiresAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PaymentTransactionsSummary {
+  success: boolean;
+  totalRevenue: number;
+  totalTransactions: number;
+  paidCount: number;
+  transactions: PaymentTransactionItem[];
+}
+
+export async function getPaymentTransactions(): Promise<PaymentTransactionsSummary> {
+  const res = await fetch(`${API_BASE}/api/payment/transactions`, {
+    headers: getAuthHeaders(),
+  });
+  if (!res.ok) {
+    throw new Error('Gagal memuat data transaksi pembayaran');
+  }
+  return res.json();
 }
 
 export async function getBoothSettings(): Promise<BoothSettingsData> {
@@ -2225,6 +2737,23 @@ export async function updateBoothSettings(settings: Partial<BoothSettingsData>):
   return data.settings;
 }
 
+export interface BoothPublicGalleryAsset {
+  key: string;
+  label: string;
+  type: 'PHOTO' | 'VIDEO';
+  isPublic: boolean;
+  mediaId: number | null;
+}
+
+export interface BoothPublicGallerySummary {
+  isPublic: boolean;
+  publishedCount: number;
+  publishedMediaIds: number[];
+  publishedAssetKeys: string[];
+  publishedAt: string | null;
+  availableAssets: BoothPublicGalleryAsset[];
+}
+
 export interface BoothSessionHistoryItem {
   id: string;
   sessionId: string;
@@ -2234,14 +2763,20 @@ export interface BoothSessionHistoryItem {
   style: string;
   filterType?: string;
   isUnlocked: boolean;
+  uploadStatus?: string;
   printCount: number;
   lead: { name: string; phone: string; email: string; gender: string } | null;
   thumbnailUrl: string | null;
   stripUrl?: string | null;
   videoUrl?: string | null;
+  boomerangUrl?: string | null;
   gifUrl?: string | null;
+  rawStillUrls?: string[];
+  rawVideoUrls?: string[];
+  downloadAllUrl?: string | null;
   claimUrl: string | null;
   createdAt: string;
+  publicGallery?: BoothPublicGallerySummary;
   files?: {
     finalStrip?: string;
     finalWebm?: string;
@@ -2283,13 +2818,197 @@ export async function updateEvent(
 }
 
 
+export function getAuthedMediaUrl(url: string): string {
+  const abs = url.startsWith('http') ? url : `${API_BASE}${url.startsWith('/') ? '' : '/'}${url}`;
+  const authToken = getAuthToken();
+  if (!authToken) return abs;
+  return abs.includes('?')
+    ? `${abs}&auth_token=${encodeURIComponent(authToken)}`
+    : `${abs}?auth_token=${encodeURIComponent(authToken)}`;
+}
+
 export async function getBoothHistory(): Promise<BoothSessionHistoryItem[]> {
   const res = await fetch(`${API_BASE}/api/booth/history`, { headers: getAuthHeaders() });
   if (!res.ok) {
     throw new Error('Failed to fetch booth history');
   }
   const data = await res.json();
-  return data.history || [];
+  const resolveStaffMedia = (u?: string | null): string | null => (u ? getAuthedMediaUrl(u) : null);
+  const items: BoothSessionHistoryItem[] = Array.isArray(data.history) ? data.history : [];
+  return items.map((item) => ({
+    ...item,
+    thumbnailUrl: resolveStaffMedia(item.thumbnailUrl),
+    stripUrl: resolveStaffMedia(item.stripUrl),
+    videoUrl: resolveStaffMedia(item.videoUrl),
+    boomerangUrl: resolveStaffMedia(item.boomerangUrl),
+    gifUrl: resolveStaffMedia(item.gifUrl),
+    downloadAllUrl: resolveStaffMedia(item.downloadAllUrl),
+    rawStillUrls: Array.isArray(item.rawStillUrls)
+      ? (item.rawStillUrls.map((u) => resolveStaffMedia(u)).filter(Boolean) as string[])
+      : [],
+    rawVideoUrls: Array.isArray(item.rawVideoUrls)
+      ? (item.rawVideoUrls.map((u) => resolveStaffMedia(u)).filter(Boolean) as string[])
+      : [],
+  }));
+}
+
+export type BoothPublicPreset = 'strip' | 'strip_video' | 'all' | 'custom';
+
+export interface PublicBoothSessionItem {
+  sessionKey: string;
+  shortCode: string;
+  title: string;
+  style: string;
+  layout: string;
+  mode: string;
+  filterType: string;
+  createdAt: string;
+  publishedAt: string | null;
+  thumbnailUrl: string | null;
+  counts: {
+    photos: number;
+    videos: number;
+    clips: number;
+    total: number;
+  };
+  publishedAssetKeys: string[];
+  assetMediaIds?: Record<string, number>;
+  files: {
+    stripUrl: string | null;
+    originalStripUrl: string | null;
+    gifUrl: string | null;
+    originalGifUrl: string | null;
+    webmUrl: string | null;
+    originalWebmUrl: string | null;
+    boomerangUrl: string | null;
+    originalBoomerangUrl: string | null;
+    rawStills: string[];
+    rawStillsOriginal: string[];
+    rawVideos: string[];
+  };
+  downloadAllUrl: string;
+}
+
+export async function getEventPublicBoothSessions(
+  slug: string,
+  opts?: {
+    q?: string;
+    layout?: string;
+    sort?: 'newest' | 'oldest';
+    accessKey?: string;
+    signal?: AbortSignal;
+  }
+): Promise<{ total: number; sessions: PublicBoothSessionItem[] }> {
+  const params = new URLSearchParams();
+  if (opts?.q) params.set('q', opts.q);
+  if (opts?.layout) params.set('layout', opts.layout);
+  if (opts?.sort) params.set('sort', opts.sort);
+  if (opts?.accessKey) params.set('accessKey', opts.accessKey);
+  const qs = params.toString();
+
+  const res = await fetch(
+    `${API_BASE}/api/events/${encodeURIComponent(slug)}/photobooth${qs ? `?${qs}` : ''}`,
+    {
+      headers: getAuthHeaders(),
+      signal: opts?.signal,
+    }
+  );
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: 'Failed to load photobooth gallery' }));
+    throw new Error(err.error || 'Failed to load photobooth gallery');
+  }
+  const data = await res.json();
+  const abs = (u?: string | null): string | null => {
+    if (!u) return null;
+    if (u.startsWith('http://') || u.startsWith('https://')) return u;
+    return `${API_BASE}${u.startsWith('/') ? '' : '/'}${u}`;
+  };
+
+  const sessions: PublicBoothSessionItem[] = (Array.isArray(data.sessions) ? data.sessions : []).map(
+    (s: PublicBoothSessionItem) => ({
+      ...s,
+      thumbnailUrl: abs(s.thumbnailUrl),
+      downloadAllUrl: abs(s.downloadAllUrl) || '#',
+      files: {
+        stripUrl: abs(s.files?.stripUrl),
+        originalStripUrl: abs(s.files?.originalStripUrl),
+        gifUrl: abs(s.files?.gifUrl),
+        originalGifUrl: abs(s.files?.originalGifUrl),
+        webmUrl: abs(s.files?.webmUrl),
+        originalWebmUrl: abs(s.files?.originalWebmUrl),
+        boomerangUrl: abs(s.files?.boomerangUrl),
+        originalBoomerangUrl: abs(s.files?.originalBoomerangUrl),
+        rawStills: Array.isArray(s.files?.rawStills)
+          ? (s.files.rawStills.map((u) => abs(u)).filter(Boolean) as string[])
+          : [],
+        rawStillsOriginal: Array.isArray(s.files?.rawStillsOriginal)
+          ? (s.files.rawStillsOriginal.map((u) => abs(u)).filter(Boolean) as string[])
+          : [],
+        rawVideos: Array.isArray(s.files?.rawVideos)
+          ? (s.files.rawVideos.map((u) => abs(u)).filter(Boolean) as string[])
+          : [],
+      },
+    })
+  );
+
+  return {
+    total: typeof data.total === 'number' ? data.total : sessions.length,
+    sessions,
+  };
+}
+
+export async function updateBoothSessionPublicVisibility(
+  sessionId: string,
+  payload: {
+    isPublic?: boolean;
+    assetKeys?: string[];
+    preset?: BoothPublicPreset;
+    mode?: 'replace' | 'add' | 'remove';
+  }
+): Promise<{
+  success: boolean;
+  sessionId: string;
+  claimId: string;
+  addedCount: number;
+  removedCount: number;
+  publicGallery: BoothPublicGallerySummary;
+  message?: string;
+}> {
+  const res = await fetch(`${API_BASE}/api/booth/session/${encodeURIComponent(sessionId)}/public-visibility`, {
+    method: 'PATCH',
+    headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || 'Gagal memperbarui visibilitas galeri publik.');
+  }
+  return data;
+}
+
+export async function bulkUpdateBoothPublicVisibility(
+  sessionIds: string[],
+  isPublic: boolean,
+  preset: 'strip' | 'strip_video' | 'all' = 'strip'
+): Promise<{
+  success: boolean;
+  updatedSessions: number;
+  addedCount: number;
+  removedCount: number;
+  results: Array<{ sessionId: string; publicGallery: BoothPublicGallerySummary }>;
+  errors: Array<{ sessionId: string; error: string }>;
+  message?: string;
+}> {
+  const res = await fetch(`${API_BASE}/api/booth/sessions/public-visibility/bulk`, {
+    method: 'POST',
+    headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sessionIds, isPublic, preset }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || 'Gagal memperbarui visibilitas publik secara massal.');
+  }
+  return data;
 }
 
 export async function recordPrintJob(sessionId: string, copies: number = 1): Promise<any> {
@@ -2300,4 +3019,736 @@ export async function recordPrintJob(sessionId: string, copies: number = 1): Pro
   });
   if (!res.ok) throw new Error('Gagal mencatat cetak. Masuk sebagai operator yang berwenang.');
   return res.json();
+}
+
+export interface PaymentReadiness {
+  mode: string;
+  ready: boolean;
+  missing: string[];
+  flow?: string;
+  merchantId: string;
+  terminalId: string;
+  production: { ready: boolean; missing: string[] };
+}
+export async function getPaymentReadiness(): Promise<PaymentReadiness> {
+  const response = await fetch(`${API_BASE}/api/payment/readiness`, { headers: getAuthHeaders() });
+  if (!response.ok) throw new Error('Status pembayaran belum dapat diperiksa.');
+  return response.json();
+}
+
+export interface VideoAiGuardThresholds {
+  minDiskFreeGb: number;
+  maxCpuPercent: number;
+  maxRamPercent: number;
+  minRamFreeMb: number;
+  maxVideoFileMb: number;
+}
+
+export interface GDriveStatusSummary {
+  configured: boolean;
+  canScanDrive?: boolean;
+  enabled: boolean;
+  authMode: 'oauth2' | 'service_account' | 'unconfigured';
+  readAuthMode?: 'oauth2' | 'service_account' | 'api_key' | 'unconfigured';
+  connectedEmail?: string | null;
+  rootFolderId: string | null;
+  rootFolderUrl?: string | null;
+  hasApiKey?: boolean;
+  clientId?: string | null;
+  hasClientSecret?: boolean;
+  hasRefreshToken?: boolean;
+  hasServiceAccount?: boolean;
+  oauthCallbackUrl?: string | null;
+  publicLink: boolean;
+  pruneOriginalPhotos: boolean;
+  pruneOriginalVideos: boolean;
+  videoAiGuard?: VideoAiGuardThresholds;
+  counts: {
+    uploaded: number;
+    pending: number;
+    uploading: number;
+    failed: number;
+    skipped: number;
+    unqueuedDone: number;
+    waitingFaceDetection: number;
+  };
+  storageSaved: {
+    prunedFilesCount: number;
+    bytesFreed: number;
+  };
+}
+
+export interface SystemResourceSnapshot {
+  timestamp: string;
+  cpu: {
+    cores: number;
+    usagePercent: number;
+    loadAvg1m: number;
+    loadPercent: number;
+  };
+  ram: {
+    totalMb: number;
+    availableMb: number;
+    usedMb: number;
+    usedPercent: number;
+  };
+  disk: {
+    totalGb: number;
+    freeGb: number;
+    usedGb: number;
+    usedPercent: number;
+    freeBytes: number;
+  };
+  thresholds: VideoAiGuardThresholds;
+  guard: {
+    safeForPhotoImport: boolean;
+    safeForVideoAi: boolean;
+    severity: 'HEALTHY' | 'CAUTION' | 'BLOCKED';
+    reasons: string[];
+    retryable: boolean;
+  };
+}
+
+export interface SystemResourcesResponse {
+  success: boolean;
+  resources: SystemResourceSnapshot;
+  aiQueue: {
+    photosPending: number;
+    photosProcessing: number;
+    videosPending: number;
+    videosProcessing: number;
+    photoPriorityActive: boolean;
+  };
+}
+
+export interface DriveImportJob {
+  id: string;
+  eventId: string;
+  eventSlug: string;
+  eventTitle: string;
+  folderInput: string;
+  rootId: string;
+  rootName: string | null;
+  status: 'QUEUED' | 'DISCOVERING' | 'IMPORTING_PHOTOS' | 'IMPORTING_VIDEOS' | 'COMPLETED' | 'CANCELLED' | 'FAILED';
+  phaseLabel: string;
+  options: {
+    includeSubfolders: boolean;
+    includeVideos: boolean;
+    enableVideoAiScan: boolean;
+    maxVideoScanMb: number;
+    maxDepth: number;
+  };
+  progress: {
+    foldersScanned: number;
+    currentFolder: string;
+    discoveredPhotos: number;
+    discoveredVideos: number;
+    skippedDuplicates: number;
+    ignoredFiles: number;
+    importedPhotos: number;
+    failedPhotos: number;
+    importedVideos: number;
+    failedVideos: number;
+    videosQueuedForAi: number;
+    videosAiSkippedByGuard: number;
+  };
+  folderSummary: Array<{ path: string; photos: number; videos: number }>;
+  warnings: string[];
+  error: string | null;
+  startedAt: string;
+  finishedAt: string | null;
+  updatedAt: string;
+  startedBy: string | null;
+}
+
+export function getMediaOriginalDownloadUrl(id: number, accessKey?: string): string {
+  const params = new URLSearchParams({ download: '1' });
+  if (accessKey) params.set('accessKey', accessKey);
+  return `${API_BASE}/api/media/original/${id}?${params.toString()}`;
+}
+
+export function getMediaVideoStreamUrl(id: number, accessKey?: string): string {
+  const params = new URLSearchParams();
+  if (accessKey) params.set('accessKey', accessKey);
+  const token = getAuthToken();
+  if (token) params.set('token', token);
+  const qs = params.toString();
+  return `${API_BASE}/api/media/video/${id}${qs ? `?${qs}` : ''}`;
+}
+
+export async function getGDriveStatus(): Promise<GDriveStatusSummary> {
+  const res = await fetch(`${API_BASE}/api/system/gdrive/status`, { headers: getAuthHeaders() });
+  if (!res.ok) throw new Error('Status Google Drive belum dapat dimuat.');
+  const data = await res.json();
+  return data.gdrive;
+}
+
+export async function updateGDriveConfig(payload: {
+  enabled?: boolean;
+  rootFolderId?: string;
+  publicLink?: boolean;
+  pruneOriginalPhotos?: boolean;
+  pruneOriginalVideos?: boolean;
+  apiKey?: string;
+  clientId?: string;
+  clientSecret?: string;
+  refreshToken?: string;
+  serviceAccountJson?: string;
+  videoAiGuard?: Partial<VideoAiGuardThresholds>;
+}): Promise<{ gdrive: GDriveStatusSummary; message: string }> {
+  const res = await fetch(`${API_BASE}/api/system/gdrive/config`, {
+    method: 'PUT',
+    headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Gagal menyimpan pengaturan Google Drive.');
+  return data;
+}
+
+export async function testGDriveConnection(): Promise<{
+  test: {
+    ok: boolean;
+    authMode: 'oauth2' | 'service_account' | 'api_key';
+    email: string | null;
+    displayName: string | null;
+    rootFolderId: string | null;
+    rootFolderName: string | null;
+    storageQuota?: { usageBytes: number; limitBytes: number };
+  };
+  gdrive: GDriveStatusSummary;
+}> {
+  const res = await fetch(`${API_BASE}/api/system/gdrive/test`, {
+    method: 'POST',
+    headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Uji koneksi Google Drive gagal.');
+  return data;
+}
+
+export async function startGDriveOAuth(payload: {
+  clientId?: string;
+  clientSecret?: string;
+  rootFolderId?: string;
+  returnUrl?: string;
+}): Promise<{ authUrl: string; callbackUrl: string }> {
+  const res = await fetch(`${API_BASE}/api/system/gdrive/oauth/start`, {
+    method: 'POST',
+    headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Gagal memulai otorisasi Google Drive.');
+  return data;
+}
+
+export async function disconnectGDrive(): Promise<{ gdrive: GDriveStatusSummary; message: string }> {
+  const res = await fetch(`${API_BASE}/api/system/gdrive/disconnect`, {
+    method: 'POST',
+    headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Gagal memutus koneksi Google Drive.');
+  return data;
+}
+
+export async function triggerGDriveSync(eventSlug?: string): Promise<{ gdrive: GDriveStatusSummary; result: any }> {
+  const res = await fetch(`${API_BASE}/api/system/gdrive/sync-now`, {
+    method: 'POST',
+    headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ includeFailed: true, includeUnqueued: true, ...(eventSlug ? { eventSlug } : {}) }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Gagal menjalankan sinkronisasi Google Drive.');
+  return data;
+}
+
+export async function getSystemResources(): Promise<SystemResourcesResponse> {
+  const res = await fetch(`${API_BASE}/api/system/resources`, { headers: getAuthHeaders() });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Gagal membaca status resource server.');
+  return data;
+}
+
+export async function startDriveFolderImport(payload: {
+  eventSlug: string;
+  folderUrl: string;
+  includeSubfolders?: boolean;
+  includeVideos?: boolean;
+  enableVideoAiScan?: boolean;
+  maxVideoScanMb?: number;
+}): Promise<{ job: DriveImportJob; resources: SystemResourceSnapshot }> {
+  const res = await fetch(`${API_BASE}/api/system/gdrive/import`, {
+    method: 'POST',
+    headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Gagal memulai scan folder Google Drive.');
+  return data;
+}
+
+export async function getDriveImportJobs(eventSlug?: string): Promise<{
+  jobs: DriveImportJob[];
+  resources: SystemResourceSnapshot;
+}> {
+  const qs = eventSlug ? `?eventSlug=${encodeURIComponent(eventSlug)}` : '';
+  const res = await fetch(`${API_BASE}/api/system/gdrive/import${qs}`, { headers: getAuthHeaders() });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Gagal memuat status scan Google Drive.');
+  return data;
+}
+
+export async function getDriveImportJob(jobId: string): Promise<{
+  job: DriveImportJob;
+  resources: SystemResourceSnapshot;
+}> {
+  const res = await fetch(`${API_BASE}/api/system/gdrive/import/${encodeURIComponent(jobId)}`, {
+    headers: getAuthHeaders(),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Gagal memuat detail job scan Google Drive.');
+  return data;
+}
+
+export async function cancelDriveImportJob(jobId: string): Promise<{ job: DriveImportJob }> {
+  const res = await fetch(`${API_BASE}/api/system/gdrive/import/${encodeURIComponent(jobId)}/cancel`, {
+    method: 'POST',
+    headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Gagal membatalkan scan Google Drive.');
+  return data;
+}
+
+export interface AdminFaceAppearance {
+  faceId: number;
+  faceCropUrl: string | null;
+  manuallyAssigned: boolean;
+  selfConfirmed?: boolean;
+  mediaId: number;
+  eventSlug: string | null;
+  thumbnailUrl: string;
+  previewUrl: string | null;
+  originalName: string | null;
+  type: 'PHOTO' | 'VIDEO' | string;
+  similarity: number | null;
+  videoTimestamp: number | null;
+}
+
+export interface AdminLanyardParticipantOption {
+  id: number;
+  nim: string;
+  alias: string | null;
+  name: string;
+  division: string;
+  role: string;
+  email: string | null;
+  lanyardStatus: string;
+  userId: string | null;
+  hasPhoto: boolean;
+  hasFaceEmbedding: boolean;
+  photoUrl: string | null;
+}
+
+export interface AdminFaceIndexUser {
+  id: string;
+  name: string;
+  email: string;
+  phoneNumber: string | null;
+  gender: string | null;
+  dateOfBirth: string | null;
+  role: string;
+  avatarUrl: string | null;
+  authSource: string;
+  googleConnected: boolean;
+  hasScannedFace: boolean;
+  createdAt: string;
+  nim: string | null;
+  division: string | null;
+  alias: string | null;
+  lanyardStatus: string | null;
+  searchCount: number;
+  lastSearchedAt: string | null;
+  lastLoginAt: string | null;
+  profileComplete: boolean;
+}
+
+export interface AdminFaceIndexRecord {
+  clusterId: string;
+  status: 'IDENTIFIED_SEARCHED' | 'IDENTIFIED_REGISTERED' | 'UNIDENTIFIED';
+  label: string;
+  faceIds: number[];
+  assignedFaceIds: number[];
+  representativeFaceId: number | null;
+  faceCropUrl: string | null;
+  manuallyAssigned: boolean;
+  selfConfirmedCount?: number;
+  participantId: number | null;
+  faceDetectionsCount: number;
+  matchedPhotosCount: number;
+  bestSimilarity: number | null;
+  representativeMedia: AdminFaceAppearance | null;
+  appearances: AdminFaceAppearance[];
+  user: AdminFaceIndexUser | null;
+}
+
+export interface AdminFaceIndexResponse {
+  success: boolean;
+  threshold: number;
+  clusterThreshold: number;
+  eventSlug: string | null;
+  summary: {
+    totalRecordedFaces: number;
+    totalMediaWithFaces: number;
+    totalUniqueClusters: number;
+    identifiedPersonsCount: number;
+    identifiedWithProfileCount: number;
+    searchedUsersCount: number;
+    unidentifiedClustersCount: number;
+    totalEnrolledUsers: number;
+    faceCropsAvailableCount?: number;
+  };
+  events: Array<{
+    id: string;
+    slug: string;
+    title: string;
+    faceCount: number;
+    mediaCount: number;
+  }>;
+  lanyardParticipants: AdminLanyardParticipantOption[];
+  records: AdminFaceIndexRecord[];
+}
+
+export async function getAdminFaceIndexReport(options?: {
+  eventSlug?: string;
+  threshold?: number;
+}): Promise<AdminFaceIndexResponse> {
+  const params = new URLSearchParams();
+  if (options?.eventSlug) params.set('eventSlug', options.eventSlug);
+  if (typeof options?.threshold === 'number') params.set('threshold', String(options.threshold));
+  const qs = params.toString();
+  const res = await fetch(`${API_BASE}/api/system/face-index${qs ? `?${qs}` : ''}`, {
+    headers: getAuthHeaders(),
+    cache: 'no-store',
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Gagal memuat laporan indeks wajah.');
+  return data;
+}
+
+export async function assignFaceIndexToLanyard(params: {
+  faceIds: number[];
+  participantId: number;
+  syncEmbedding?: boolean;
+}): Promise<{
+  success: boolean;
+  assignedCount: number;
+  embeddingSynced: boolean;
+  participant: {
+    id: number;
+    nim: string;
+    name: string;
+    division: string;
+    email: string | null;
+    lanyardStatus: string;
+    userId: string | null;
+  };
+}> {
+  const res = await fetch(`${API_BASE}/api/system/face-index/assign`, {
+    method: 'POST',
+    headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Gagal menandai wajah ke data Lanyard.');
+  return data;
+}
+
+export async function unassignFaceIndex(faceIds: number[]): Promise<{
+  success: boolean;
+  unassignedCount: number;
+}> {
+  const res = await fetch(`${API_BASE}/api/system/face-index/unassign`, {
+    method: 'POST',
+    headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ faceIds }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Gagal melepas tautan manual wajah.');
+  return data;
+}
+
+// ==========================================
+// ADMIN GALLERY & MEDIA ANALYTICS REPORT
+// ==========================================
+
+export interface GalleryViewerMediaItem {
+  mediaId: number;
+  originalName: string | null;
+  type: 'PHOTO' | 'VIDEO' | string;
+  thumbnailUrl: string;
+  eventSlug: string | null;
+  viewCount: number;
+  downloadCount: number;
+  zoomCount: number;
+  videoPlayCount: number;
+  favoriteCount: number;
+  shareCount: number;
+  lastSeenAt: string;
+}
+
+export interface AdminGalleryAccountViewer {
+  userId: string;
+  name: string;
+  email: string;
+  phoneNumber: string | null;
+  avatarUrl: string | null;
+  role: string;
+  nim: string | null;
+  division: string | null;
+  lanyardStatus: string | null;
+  ipAddresses: string[];
+  lastIp: string;
+  deviceSummary: string;
+  galleryViews: number;
+  mediaViews: number;
+  uniqueMediaViewedCount: number;
+  downloads: number;
+  zipDownloads: number;
+  zooms: number;
+  videoPlays: number;
+  favorites: number;
+  shares: number;
+  driveOpens: number;
+  infoOpens: number;
+  folderOpens: number;
+  searches: number;
+  studioEdits?: number;
+  boothUnlocks?: number;
+  totalInteractions: number;
+  flushedEventsCount: number;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  topMedia: GalleryViewerMediaItem[];
+}
+
+export interface AdminGalleryGuestIpViewer {
+  ipAddress: string;
+  visitorIdsCount: number;
+  deviceType: string;
+  browser: string;
+  os: string;
+  deviceSummary: string;
+  galleryViews: number;
+  mediaViews: number;
+  uniqueMediaViewedCount: number;
+  downloads: number;
+  zipDownloads: number;
+  zooms: number;
+  videoPlays: number;
+  favorites: number;
+  shares: number;
+  driveOpens: number;
+  infoOpens: number;
+  folderOpens: number;
+  searches: number;
+  studioEdits?: number;
+  boothUnlocks?: number;
+  totalInteractions: number;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  topMedia: GalleryViewerMediaItem[];
+}
+
+export interface AdminGalleryMediaViewerRow {
+  key: string;
+  kind: 'USER' | 'GUEST_IP';
+  userId: string | null;
+  name: string;
+  email: string | null;
+  nim: string | null;
+  division: string | null;
+  avatarUrl: string | null;
+  ipAddress: string;
+  deviceSummary: string;
+  viewCount: number;
+  downloadCount: number;
+  zoomCount: number;
+  videoPlayCount: number;
+  shareCount: number;
+  flushedFromGuest: boolean;
+  lastSeenAt: string;
+}
+
+export interface AdminGalleryTopMediaItem {
+  mediaId: number;
+  originalName: string | null;
+  type: 'PHOTO' | 'VIDEO' | string;
+  isBoothMedia?: boolean;
+  thumbnailUrl: string;
+  eventSlug: string | null;
+  eventTitle: string | null;
+  views: number;
+  uniqueAccounts: number;
+  uniqueIps: number;
+  downloads: number;
+  zooms: number;
+  videoPlays: number;
+  favorites: number;
+  shares: number;
+  driveOpens: number;
+  infoOpens: number;
+  totalInteractions: number;
+  viewers: AdminGalleryMediaViewerRow[];
+}
+
+export interface AdminGalleryActivityLogRow {
+  id: string;
+  occurredAt: string;
+  action: string;
+  ipAddress: string;
+  deviceType: string | null;
+  browser: string | null;
+  os: string | null;
+  flushedFromGuest: boolean;
+  metadata: Record<string, any> | null;
+  user: {
+    id: string;
+    name: string;
+    email: string;
+    avatarUrl: string | null;
+    nim: string | null;
+    division: string | null;
+  } | null;
+  media: {
+    id: number;
+    type: string;
+    isBoothMedia?: boolean;
+    thumbnailUrl: string;
+    originalName: string | null;
+  } | null;
+  event: {
+    id: string;
+    slug: string;
+    title: string;
+  } | null;
+}
+
+export interface AdminGalleryBoothViewerRow {
+  key: string;
+  kind: 'USER' | 'GUEST_IP';
+  userId: string | null;
+  name: string;
+  email: string | null;
+  nim: string | null;
+  division: string | null;
+  ipAddress: string;
+  deviceSummary: string;
+  viewCount: number;
+  unlockCount: number;
+  downloadCount: number;
+  videoPlayCount: number;
+  editCount: number;
+  shareCount: number;
+  flushedFromGuest: boolean;
+  lastSeenAt: string;
+}
+
+export interface AdminGalleryBoothSessionItem {
+  sessionKey: string;
+  shortCode: string;
+  style: string;
+  layout: string;
+  eventSlug: string | null;
+  eventTitle: string | null;
+  channels: string[];
+  views: number;
+  qrUnlocks: number;
+  downloads: number;
+  zipDownloads: number;
+  videoPlays: number;
+  studioEdits: number;
+  sharesAndLinks: number;
+  uniqueAccounts: number;
+  uniqueIps: number;
+  totalInteractions: number;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  viewers: AdminGalleryBoothViewerRow[];
+}
+
+export interface AdminGalleryAnalyticsReport {
+  success: boolean;
+  range: string;
+  scope?: 'all' | 'gallery' | 'photobooth' | string;
+  eventSlug: string | null;
+  summary: {
+    totalEvents: number;
+    totalGalleryViews: number;
+    totalMediaViews: number;
+    totalCombinedViews: number;
+    uniqueAccountsCount: number;
+    uniqueIpsCount: number;
+    guestOnlyIpsCount: number;
+    totalDownloads: number;
+    totalZooms: number;
+    totalVideoPlays: number;
+    totalFavorites: number;
+    totalSharesAndLinks: number;
+    totalInfoOpens: number;
+    totalFolderAndSearches: number;
+    totalBoothStudioEdits?: number;
+    totalBoothUnlocks?: number;
+    uniqueBoothSessionsCount?: number;
+    flushedFromGuestCount: number;
+  };
+  events: Array<{
+    id: string;
+    slug: string;
+    title: string;
+    totalActivities: number;
+    mediaViews: number;
+  }>;
+  actionBreakdown: Array<{ action: string; count: number }>;
+  deviceBreakdown: { MOBILE: number; TABLET: number; DESKTOP: number; OTHER: number };
+  browserBreakdown: Array<{ browser: string; count: number }>;
+  dailyTrends: Array<{
+    date: string;
+    galleryViews: number;
+    mediaViews: number;
+    downloads: number;
+    zooms: number;
+    videoPlays: number;
+    totalInteractions: number;
+    uniqueIps: number;
+    uniqueUsers: number;
+  }>;
+  accountViewers: AdminGalleryAccountViewer[];
+  guestIpViewers: AdminGalleryGuestIpViewer[];
+  topMedia: AdminGalleryTopMediaItem[];
+  boothSessions?: AdminGalleryBoothSessionItem[];
+  recentLogs: AdminGalleryActivityLogRow[];
+}
+
+export async function getAdminGalleryAnalyticsReport(options?: {
+  eventSlug?: string;
+  range?: '24h' | '7d' | '30d' | 'all';
+  action?: string;
+  scope?: 'all' | 'gallery' | 'photobooth';
+}): Promise<AdminGalleryAnalyticsReport> {
+  const params = new URLSearchParams();
+  if (options?.eventSlug) params.set('eventSlug', options.eventSlug);
+  if (options?.range) params.set('range', options.range);
+  if (options?.action) params.set('action', options.action);
+  if (options?.scope && options.scope !== 'all') params.set('scope', options.scope);
+  const qs = params.toString();
+  const res = await fetch(`${API_BASE}/api/gallery-analytics/admin/report${qs ? `?${qs}` : ''}`, {
+    headers: getAuthHeaders(),
+    cache: 'no-store',
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Gagal memuat laporan analitik galeri.');
+  return data;
 }

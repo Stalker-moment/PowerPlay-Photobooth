@@ -9,7 +9,8 @@ const path = require('path');
 const http = require('http');
 
 let mainWindow = null;
-const ADMIN_PIN = process.env.KIOSK_ADMIN_PIN || '1234';
+const { isTerminalUrl, authorizeExit } = require('./terminal-policy.cjs');
+let authorizedToQuit = false;
 const TARGET_URL = process.env.KIOSK_TARGET_URL || 'http://localhost:3000/photobooth';
 const HARDWARE_BRIDGE_URL = process.env.HARDWARE_BRIDGE_URL || 'http://127.0.0.1:8765';
 
@@ -46,6 +47,18 @@ function createKioskWindow() {
   mainWindow.webContents.setWindowOpenHandler(() => {
     return { action: 'deny' };
   });
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    if (!isTerminalUrl(url, TARGET_URL)) event.preventDefault();
+  });
+  mainWindow.webContents.on('will-redirect', (event, url) => {
+    if (!isTerminalUrl(url, TARGET_URL)) event.preventDefault();
+  });
+  mainWindow.on('close', event => {
+    if (!authorizedToQuit) { event.preventDefault(); mainWindow.webContents.send('kiosk:admin-prompt'); }
+  });
+  mainWindow.webContents.on('will-prevent-unload', event => {
+    if (authorizedToQuit) event.preventDefault();
+  });
 
   // Suppress refresh shortcuts (F5, Ctrl+R, Cmd+R)
   mainWindow.webContents.on('before-input-event', (event, input) => {
@@ -61,12 +74,9 @@ function createKioskWindow() {
 
     // Hardware Trigger Capture (Spacebar or F12 arcade button or Enter)
     if (input.type === 'keyDown') {
-      if (input.key === ' ' || input.code === 'Space') {
-        mainWindow.webContents.send('kiosk:hardware-trigger', {
-          trigger: 'SPACEBAR',
-          timestamp: Date.now()
-        });
-      } else if (input.key === 'F12') {
+      // SPACEBAR uses the page's native keyboard handler once, including focus semantics.
+      if (input.key === 'F12') {
+        event.preventDefault();
         mainWindow.webContents.send('kiosk:hardware-trigger', {
           trigger: 'ARCADE_BUTTON_F12',
           timestamp: Date.now()
@@ -121,16 +131,13 @@ ipcMain.handle('kiosk:get-hardware-status', async () => {
   });
 });
 
-ipcMain.handle('kiosk:admin-exit', async (_event, enteredPin) => {
-  if (String(enteredPin).trim() === ADMIN_PIN) {
-    if (mainWindow) {
-      mainWindow.setKiosk(false);
-      mainWindow.setFullScreen(false);
-    }
-    app.quit();
-    return { success: true };
-  }
-  return { success: false, error: 'PIN Admin tidak valid' };
+ipcMain.handle('kiosk:admin-exit', async (event, credentials) => {
+  if (event.sender !== mainWindow?.webContents || !isTerminalUrl(event.senderFrame?.url, TARGET_URL)) return { success: false, error: 'Terminal tidak valid.' };
+  try {
+    if (!await authorizeExit(credentials, TARGET_URL)) return { success: false, error: 'Akun admin atau kata sandi tidak sesuai.' };
+    authorizedToQuit = true;
+    app.quit(); return { success: true };
+  } catch { return { success: false, error: 'Verifikasi tidak tersedia. Tetap di terminal.' }; }
 });
 
 ipcMain.handle('kiosk:print-silent', async (_event, options) => {
@@ -165,6 +172,9 @@ ipcMain.handle('kiosk:print-silent', async (_event, options) => {
 });
 
 // App Lifecycle
+app.on('before-quit', event => {
+  if (!authorizedToQuit && mainWindow) { event.preventDefault(); mainWindow.webContents.send('kiosk:admin-prompt'); }
+});
 app.whenReady().then(() => {
   createKioskWindow();
   registerShortcuts();

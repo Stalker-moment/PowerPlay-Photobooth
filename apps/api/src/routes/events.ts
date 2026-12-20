@@ -6,31 +6,40 @@ import crypto, { randomUUID } from 'crypto';
 import { prisma } from '../prisma.js';
 import { ORIGINALS_DIR } from '../config.js';
 import { processPhotoMedia, processVideoMedia } from '../services/storage.js';
+import { getEffectiveGDriveConfig, getGDriveAuthMode, isGDriveConfigured } from '../services/gdriveService.js';
 import { authMiddleware, optionalAuth, requireRole, AuthRequest } from '../middleware/auth.js';
+import { recordAuditLog } from '../services/systemService.js';
+import { computeSimilarityScore as computeSimilarityScoreShared, fetchMergedPersonalMedia } from '../services/personalMediaService.js';
+import {
+  countPublishedBoothSessions,
+  listEventPublicBoothSessions,
+  servePublicBoothAssetFile,
+  streamPublicBoothZip,
+} from '../services/boothPublicGalleryService.js';
 
 const router = Router();
+const recentFaceSearchLogAt = new Map<string, number>();
+
+// Legacy slug compatibility: transparently map old 'powerplay-photobooth' URLs to 'powerplay-3'
+router.param('slug', async (req, _res, next, slug) => {
+  if (slug === 'powerplay-photobooth') {
+    try {
+      const legacy = await prisma.event.findUnique({ where: { slug: 'powerplay-photobooth' }, select: { id: true } });
+      if (!legacy) {
+        const canonical = await prisma.event.findUnique({ where: { slug: 'powerplay-3' }, select: { id: true } });
+        if (canonical) {
+          req.params.slug = 'powerplay-3';
+        }
+      }
+    } catch {}
+  }
+  next();
+});
 
 // Calibrate ArcFace cosine distance into intuitive visual similarity score percentage (0-100%).
 // Note: This is an empirical similarity score to assist photo discovery, not a verified probability of legal identity.
-export function computeSimilarityScore(distance: number): number {
-  const d = Math.max(0, distance);
-  if (d <= 0.20) {
-    return Math.round(99 - (d / 0.20) * 4);
-  } else if (d <= 0.35) {
-    const t = (d - 0.20) / 0.15;
-    return Math.round(95 - t * 7);
-  } else if (d <= 0.50) {
-    const t = (d - 0.35) / 0.15;
-    return Math.round(88 - t * 12);
-  } else if (d <= 0.65) {
-    const t = (d - 0.50) / 0.15;
-    return Math.round(76 - t * 16);
-  } else {
-    const t = Math.min(1, (d - 0.65) / 0.15);
-    return Math.round(60 - t * 20);
-  }
-}
-export const computeArcFaceConfidence = computeSimilarityScore;
+export const computeSimilarityScore = computeSimilarityScoreShared;
+export const computeArcFaceConfidence = computeSimilarityScoreShared;
 
 function slugify(text: string): string {
   return text
@@ -196,9 +205,10 @@ router.get('/:slug', optionalAuth, async (req: AuthRequest, res: Response) => {
       return res.status(403).json({ error: access.reason || 'Access denied. This event is private.' });
     }
 
-    const [photosCount, videosCount] = await Promise.all([
-      prisma.media.count({ where: { eventId: event.id, type: 'PHOTO' } }),
-      prisma.media.count({ where: { eventId: event.id, type: 'VIDEO' } }),
+    const [photosCount, videosCount, photoboothCount] = await Promise.all([
+      prisma.media.count({ where: { eventId: event.id, type: 'PHOTO', isBoothMedia: false } }),
+      prisma.media.count({ where: { eventId: event.id, type: 'VIDEO', isBoothMedia: false } }),
+      countPublishedBoothSessions(event.id),
     ]);
 
     res.json({
@@ -208,9 +218,10 @@ router.get('/:slug', optionalAuth, async (req: AuthRequest, res: Response) => {
         accessKey: access.isOwner ? event.accessKey : undefined,
         isMember: Boolean(access.isMember),
         isOwner: Boolean(access.isOwner),
-        mediaCount: event._count.media,
+        mediaCount: photosCount + videosCount,
         photosCount,
         videosCount,
+        photoboothCount,
       },
     });
   } catch (err: any) {
@@ -391,13 +402,16 @@ router.delete('/:slug', authMiddleware, requireRole(['ORGANIZER', 'ADMIN']), asy
   }
 });
 
-// 6. GET ALL MEDIA IN EVENT
+// 6. GET ALL MEDIA IN EVENT (Supports Drive-style folders, search, sorting, and stable progressive scroll)
 router.get('/:slug/media', optionalAuth, async (req: AuthRequest, res: Response) => {
   const { slug } = req.params;
   const page = Math.max(1, parseInt(req.query.page as string) || 1);
-  const limit = Math.min(100, Math.max(1, parseInt(req.query.limit as string) || 40));
+  const limit = Math.min(100, Math.max(1, parseInt(req.query.limit as string) || 30));
   const skip = (page - 1) * limit;
   const type = req.query.type as string | undefined;
+  const rawFolder = typeof req.query.folder === 'string' ? req.query.folder.trim().replace(/^\/+|\/+$/g, '') : '';
+  const rawSearch = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+  const sort = typeof req.query.sort === 'string' ? req.query.sort.trim() : 'newest';
 
   try {
     const event = await prisma.event.findUnique({ where: { slug } });
@@ -415,43 +429,372 @@ router.get('/:slug/media', optionalAuth, async (req: AuthRequest, res: Response)
       return res.status(403).json({ error: access.reason || 'Access denied to private event media.' });
     }
 
-    const whereClause: any = { eventId: event.id };
+    const includeBooth = req.query.includeBooth === '1';
+    const andConditions: any[] = [{ eventId: event.id }];
+    if (!includeBooth) {
+      andConditions.push({ isBoothMedia: false });
+    }
     if (type === 'PHOTO' || type === 'VIDEO') {
-      whereClause.type = type;
+      andConditions.push({ type });
+    }
+    if (rawFolder) {
+      if (rawFolder === '__ROOT__') {
+        andConditions.push({
+          OR: [
+            { originalName: null },
+            { NOT: { originalName: { contains: '/' } } },
+          ],
+        });
+      } else {
+        andConditions.push({
+          originalName: { startsWith: `${rawFolder}/`, mode: 'insensitive' },
+        });
+      }
+    }
+    if (rawSearch) {
+      andConditions.push({
+        originalName: { contains: rawSearch, mode: 'insensitive' },
+      });
+    }
+
+    const whereClause = andConditions.length === 1 ? andConditions[0] : { AND: andConditions };
+
+    let orderBy: any;
+    switch (sort) {
+      case 'oldest':
+        orderBy = [{ createdAt: 'asc' }, { id: 'asc' }];
+        break;
+      case 'name_asc':
+        orderBy = [{ originalName: 'asc' }, { id: 'asc' }];
+        break;
+      case 'name_desc':
+        orderBy = [{ originalName: 'desc' }, { id: 'desc' }];
+        break;
+      case 'size_desc':
+        orderBy = [{ originalSize: 'desc' }, { id: 'desc' }];
+        break;
+      case 'newest':
+      default:
+        orderBy = [{ createdAt: 'desc' }, { id: 'desc' }];
+        break;
     }
 
     const [total, items] = await Promise.all([
       prisma.media.count({ where: whereClause }),
       prisma.media.findMany({
         where: whereClause,
-        orderBy: { createdAt: 'desc' },
+        orderBy,
         skip,
         take: limit,
       }),
     ]);
 
-    let favSet = new Set<number>();
-    if (req.user?.userId && items.length > 0) {
-      const favs = await prisma.userFavorite.findMany({
-        where: { userId: req.user.userId, mediaId: { in: items.map((m) => m.id) } },
-        select: { mediaId: true },
+    // Compute immediate Drive-style child folders on page 1 (fast lightweight projection)
+    let folders: Array<{
+      name: string;
+      path: string;
+      totalCount: number;
+      photoCount: number;
+      videoCount: number;
+      coverUrl: string | null;
+    }> = [];
+
+    if (page === 1 && !rawSearch && rawFolder !== '__ROOT__') {
+      const folderWhere: any = {
+        eventId: event.id,
+        ...(includeBooth ? {} : { isBoothMedia: false }),
+        originalName: rawFolder
+          ? { startsWith: `${rawFolder}/`, mode: 'insensitive' }
+          : { contains: '/' },
+      };
+      if (type === 'PHOTO' || type === 'VIDEO') {
+        folderWhere.type = type;
+      }
+
+      const nameRows = await prisma.media.findMany({
+        where: folderWhere,
+        select: { originalName: true, type: true, thumbnailUrl: true },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       });
-      favSet = new Set(favs.map((f) => f.mediaId));
+
+      const prefixLower = rawFolder ? `${rawFolder.toLowerCase()}/` : '';
+      const folderMap = new Map<
+        string,
+        { name: string; path: string; totalCount: number; photoCount: number; videoCount: number; coverUrl: string | null }
+      >();
+
+      for (const row of nameRows) {
+        const full = (row.originalName || '').replace(/^\/+|\/+$/g, '');
+        if (!full) continue;
+        const remainder = prefixLower
+          ? full.toLowerCase().startsWith(prefixLower)
+            ? full.slice(prefixLower.length)
+            : ''
+          : full;
+        if (!remainder.includes('/')) continue;
+        const childName = remainder.split('/')[0].trim();
+        if (!childName) continue;
+        const childPath = rawFolder ? `${rawFolder}/${childName}` : childName;
+        const key = childPath.toLowerCase();
+        let entry = folderMap.get(key);
+        if (!entry) {
+          entry = {
+            name: childName,
+            path: childPath,
+            totalCount: 0,
+            photoCount: 0,
+            videoCount: 0,
+            coverUrl: row.thumbnailUrl || null,
+          };
+          folderMap.set(key, entry);
+        }
+        entry.totalCount += 1;
+        if (row.type === 'VIDEO') entry.videoCount += 1;
+        else entry.photoCount += 1;
+        if (!entry.coverUrl && row.thumbnailUrl) entry.coverUrl = row.thumbnailUrl;
+      }
+
+      folders = Array.from(folderMap.values()).sort((a, b) =>
+        a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' })
+      );
     }
 
+    let favSet = new Set<number>();
+    let feedbackMap = new Map<number, string>();
+    if (req.user?.userId && items.length > 0) {
+      const mediaIdList = items.map((m) => m.id);
+      const [favs, fbs] = await Promise.all([
+        prisma.userFavorite.findMany({
+          where: { userId: req.user.userId, mediaId: { in: mediaIdList } },
+          select: { mediaId: true },
+        }),
+        prisma.matchFeedback.findMany({
+          where: { userId: req.user.userId, mediaId: { in: mediaIdList } },
+          select: { mediaId: true, feedback: true },
+        }),
+      ]);
+      favSet = new Set(favs.map((f) => f.mediaId));
+      feedbackMap = new Map(fbs.map((f) => [f.mediaId, f.feedback]));
+    }
+
+    const totalPages = Math.max(1, Math.ceil(total / limit));
     res.json({
       success: true,
       total,
       page,
       limit,
-      totalPages: Math.ceil(total / limit),
+      totalPages,
+      hasMore: page < totalPages,
+      folder: rawFolder || null,
+      folders,
       items: items.map((m) => ({
         ...m,
         isFavorited: favSet.has(m.id),
+        userFeedback: feedbackMap.get(m.id) || null,
       })),
     });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+// 6b. GET SINGLE MEDIA ITEM BY ID (Supports Google Drive-style direct per-file URLs: ?file=<id>)
+router.get('/:slug/media/:mediaId', optionalAuth, async (req: AuthRequest, res: Response) => {
+  const { slug } = req.params;
+  const mediaId = parseInt(req.params.mediaId, 10);
+  if (Number.isNaN(mediaId) || mediaId <= 0) {
+    return res.status(400).json({ error: 'Invalid media ID' });
+  }
+
+  const rawFolder = typeof req.query.folder === 'string' ? req.query.folder.trim().replace(/^\/+|\/+$/g, '') : '';
+
+  try {
+    const event = await prisma.event.findUnique({ where: { slug } });
+    if (!event) {
+      return res.status(404).json({ error: 'Event not found' });
+    }
+
+    const accessKey = (req.query.accessKey as string) || (req.headers['x-event-key'] as string);
+    const access = await checkEventAccess(event as any, req.user, accessKey);
+    if (!access.allowed) {
+      if (!req.user && access.reason?.includes('Authentication')) {
+        return res.status(401).json({ error: 'Authentication required to access private event media.' });
+      }
+      return res.status(403).json({ error: access.reason || 'Access denied to private event media.' });
+    }
+
+    const item = await prisma.media.findFirst({
+      where: { id: mediaId, eventId: event.id },
+    });
+    if (!item) {
+      return res.status(404).json({ error: 'Media item not found in this event' });
+    }
+
+    let isFavorited = false;
+    let userFeedback: string | null = null;
+    if (req.user?.userId) {
+      const [fav, fb] = await Promise.all([
+        prisma.userFavorite.findFirst({
+          where: { userId: req.user.userId, mediaId: item.id },
+          select: { mediaId: true },
+        }),
+        prisma.matchFeedback.findUnique({
+          where: { userId_mediaId: { userId: req.user.userId, mediaId: item.id } },
+          select: { feedback: true },
+        }),
+      ]);
+      isFavorited = Boolean(fav);
+      userFeedback = fb?.feedback || null;
+    }
+
+    // Resolve immediate neighbors in default newest-first order so deep links also support Prev/Next immediately
+    const scopeConditions: any[] = [{ eventId: event.id }, { isBoothMedia: item.isBoothMedia }];
+    if (rawFolder && rawFolder !== '__ROOT__') {
+      scopeConditions.push({ originalName: { startsWith: `${rawFolder}/`, mode: 'insensitive' } });
+    }
+
+    const [prevItem, nextItem] = await Promise.all([
+      prisma.media.findFirst({
+        where: {
+          AND: [
+            ...scopeConditions,
+            {
+              OR: [
+                { createdAt: { gt: item.createdAt } },
+                { createdAt: item.createdAt, id: { gt: item.id } },
+              ],
+            },
+          ],
+        },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        select: { id: true },
+      }),
+      prisma.media.findFirst({
+        where: {
+          AND: [
+            ...scopeConditions,
+            {
+              OR: [
+                { createdAt: { lt: item.createdAt } },
+                { createdAt: item.createdAt, id: { lt: item.id } },
+              ],
+            },
+          ],
+        },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        select: { id: true },
+      }),
+    ]);
+
+    res.json({
+      success: true,
+      item: {
+        ...item,
+        isFavorited,
+        userFeedback,
+      },
+      prevId: prevItem?.id ?? null,
+      nextId: nextItem?.id ?? null,
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// 6c. PUBLIC PHOTOBOOTH GALLERY TAB ENDPOINTS (Dedicated tab, QR-Claim-like studio assets, zero PII)
+router.get('/:slug/photobooth', optionalAuth, async (req: AuthRequest, res: Response) => {
+  const { slug } = req.params;
+  const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+  const layout = typeof req.query.layout === 'string' ? req.query.layout.trim() : '';
+  const sort = typeof req.query.sort === 'string' ? req.query.sort.trim() : 'newest';
+
+  try {
+    const event = await prisma.event.findUnique({ where: { slug } });
+    if (!event) {
+      return res.status(404).json({ error: 'Event not found' });
+    }
+
+    const accessKey = (req.query.accessKey as string) || (req.headers['x-event-key'] as string);
+    const access = await checkEventAccess(event as any, req.user, accessKey);
+    if (!access.allowed) {
+      if (!req.user && access.reason?.includes('Authentication')) {
+        return res.status(401).json({ error: 'Authentication required to access private event photobooth gallery.' });
+      }
+      return res.status(403).json({ error: access.reason || 'Access denied to private event photobooth gallery.' });
+    }
+
+    const sessions = await listEventPublicBoothSessions({
+      eventId: event.id,
+      eventSlug: event.slug,
+      q,
+      layout,
+      sort,
+    });
+
+    res.json({
+      success: true,
+      total: sessions.length,
+      sessions,
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.get('/:slug/photobooth/:sessionKey/file/:folder/:filename', optionalAuth, async (req: AuthRequest, res: Response) => {
+  const { slug, sessionKey, folder, filename } = req.params;
+  try {
+    const event = await prisma.event.findUnique({ where: { slug } });
+    if (!event) {
+      return res.status(404).json({ error: 'Event not found' });
+    }
+
+    const accessKey = (req.query.accessKey as string) || (req.headers['x-event-key'] as string);
+    const access = await checkEventAccess(event as any, req.user, accessKey);
+    if (!access.allowed) {
+      return res.status(403).json({ error: access.reason || 'Access denied.' });
+    }
+
+    await servePublicBoothAssetFile({
+      eventId: event.id,
+      eventSlug: event.slug,
+      sessionKey,
+      folder,
+      filename,
+      req,
+      res,
+    });
+  } catch (err: any) {
+    if (!res.headersSent) {
+      res.status(500).json({ error: err.message });
+    }
+  }
+});
+
+router.get('/:slug/photobooth/:sessionKey/download-all', optionalAuth, async (req: AuthRequest, res: Response) => {
+  const { slug, sessionKey } = req.params;
+  try {
+    const event = await prisma.event.findUnique({ where: { slug } });
+    if (!event) {
+      return res.status(404).json({ error: 'Event not found' });
+    }
+
+    const accessKey = (req.query.accessKey as string) || (req.headers['x-event-key'] as string);
+    const access = await checkEventAccess(event as any, req.user, accessKey);
+    if (!access.allowed) {
+      return res.status(403).json({ error: access.reason || 'Access denied.' });
+    }
+
+    await streamPublicBoothZip({
+      eventId: event.id,
+      eventSlug: event.slug,
+      sessionKey,
+      res,
+    });
+  } catch (err: any) {
+    if (!res.headersSent) {
+      res.status(500).json({ error: err.message });
+    }
   }
 });
 
@@ -483,108 +826,46 @@ router.get('/:slug/my-media', authMiddleware, async (req: AuthRequest, res: Resp
       return res.status(403).json({ error: access.reason || 'Access denied to private event media.' });
     }
 
-    const user = await prisma.user.findUnique({
-      where: { id: userId },
-      select: { id: true, name: true, email: true, avatarUrl: true, hasScannedFace: true, phoneNumber: true },
-    });
-
-    if (!user) {
-      return res.status(404).json({ error: 'User not found' });
-    }
-
-    if (!user.name?.trim() || !user.phoneNumber?.trim() || !user.email?.trim()) {
-      return res.status(403).json({ code: 'PROFILE_REQUIRED', error: 'Lengkapi data diri sebelum mencari foto.' });
-    }
-
-    if (!user.hasScannedFace) {
-      return res.status(403).json({
-        locked: true,
-        message: 'Face scan required to unlock personal gallery.',
-      });
-    }
-
-    // Verify durable consent for biometric matching
-    const consent = await prisma.consentRecord.findFirst({
-      where: { userId, purpose: 'FACE_ENROLLMENT' },
-      orderBy: { grantedAt: 'desc' },
-    });
-    if (!consent || !consent.granted || consent.revokedAt) {
-      return res.status(403).json({
-        locked: true,
-        consentRevoked: true,
-        message: 'Face matching consent has been withdrawn. Please grant consent in Privacy Centre to search your photos.',
-      });
-    }
-
-    // Core SQL Query scoped exclusively to this event
-    const results = await prisma.$queryRawUnsafe<any[]>(
-      `
-      SELECT 
-          m.id,
-          m.type,
-          m.thumbnail_url AS "thumbnailUrl",
-          m.preview_url AS "previewUrl",
-          MIN(mf.embedding <=> u.face_embedding) AS "bestMatchDistance",
-          ARRAY_AGG(DISTINCT mf.video_timestamp) FILTER (WHERE mf.video_timestamp IS NOT NULL) AS "videoTimestamps"
-      FROM media_faces mf
-      JOIN media m ON m.id = mf.media_id
-      JOIN users u ON u.id = $1
-      WHERE m.event_id = $2
-        AND m.ai_status = 'DONE'
-        AND (mf.embedding <=> u.face_embedding) <= $3
-      GROUP BY m.id
-      ORDER BY "bestMatchDistance" ASC, m.created_at DESC;
-      `,
+    const result = await fetchMergedPersonalMedia({
       userId,
-      event.id,
-      sensitivity
-    );
-
-    // Fetch user's feedback on these media items
-    const mediaIds = results.map((r) => r.id);
-    const feedbacks = await prisma.matchFeedback.findMany({
-      where: { userId, mediaId: { in: mediaIds } },
-      select: { mediaId: true, feedback: true },
+      sensitivity,
+      eventId: event.id,
+      strictConsent: true,
+      includeRoleInUser: false,
     });
-    const feedbackMap = new Map<number, string>(feedbacks.map((f) => [f.mediaId, f.feedback]));
 
-    const items = results.map((r) => {
-      const dist = r.bestMatchDistance !== null && r.bestMatchDistance !== undefined ? Number(r.bestMatchDistance) : null;
-      const score = dist !== null ? computeSimilarityScore(dist) : null;
-      return {
-        ...r,
-        bestMatchDistance: dist,
-        similarityScore: score,
-        confidenceScore: score, // Backward-compatible alias
-        userFeedback: feedbackMap.get(r.id) || null,
-      };
-    });
+    if (result.status !== 200) {
+      return res.status(result.status).json(result.body);
+    }
+
+    const items = result.body.items || [];
+    const user = result.body.user;
+
+    // Record face search report entry for Admin Face Index Report (throttled per user+event to once/60s)
+    if (user?.hasScannedFace) {
+      const searchLogKey = `${userId}:${event.id}`;
+      const nowMs = Date.now();
+      const lastLogged = recentFaceSearchLogAt.get(searchLogKey) || 0;
+      if (nowMs - lastLogged >= 60_000) {
+        recentFaceSearchLogAt.set(searchLogKey, nowMs);
+        void recordAuditLog('FACE_SEARCH', {
+          userId,
+          userEmail: user.email,
+          ipAddress: req.ip || req.socket.remoteAddress || 'unknown',
+          details: {
+            eventId: event.id,
+            eventSlug: event.slug,
+            matchedCount: items.length,
+            sensitivity,
+          },
+        }).catch(() => {});
+      }
+    }
 
     res.json({
-      success: true,
+      ...result.body,
       eventSlug: event.slug,
       eventTitle: event.title,
-      sensitivity,
-      count: items.length,
-      user,
-      stats: {
-        totalMatches: items.length,
-        photosCount: items.filter((i) => i.type === 'PHOTO').length,
-        videosCount: items.filter((i) => i.type === 'VIDEO').length,
-        topSimilarity: items.length > 0 ? items[0].similarityScore : 0,
-        avgSimilarity:
-          items.length > 0
-            ? Math.round(items.reduce((acc, i) => acc + (i.similarityScore || 0), 0) / items.length)
-            : 0,
-        confirmedCount: items.filter((i) => i.userFeedback === 'CONFIRMED').length,
-        rejectedCount: items.filter((i) => i.userFeedback === 'REJECTED').length,
-        topConfidence: items.length > 0 ? items[0].similarityScore : 0,
-        avgConfidence:
-          items.length > 0
-            ? Math.round(items.reduce((acc, i) => acc + (i.similarityScore || 0), 0) / items.length)
-            : 0,
-      },
-      items,
     });
   } catch (err: any) {
     console.error('Error in /events/:slug/my-media:', err);
@@ -887,8 +1168,18 @@ router.get('/:slug/analytics', authMiddleware, async (req: AuthRequest, res: Res
   }
 });
 
-const VALID_LAYOUTS = ['4-cut', '2-cut', 'polaroid', 'grid-4', 'wide-3'];
-const VALID_STYLES = ['signature', 'film', 'ribbon', 'gingham', 'garden', 'cherry', 'journal', 'ticket', 'custom'];
+const VALID_LAYOUTS = ['4-cut', 'a5-collage', 'a5-grid-4', 'a5-trio', 'a5-cinema-3', 'a5-spotlight-5', 'a5-duo-strip', '2-cut', 'polaroid', 'grid-4', 'wide-3'];
+const VALID_STYLES = [
+  'powerplay-a5-sunburst', 'powerplay-a5-pastel', 'powerplay-a5-berry', 'powerplay-a5-meadow',
+  'powerplay-a5-bendahara', 'powerplay-a5-logistik', 'powerplay-a5-media', 'powerplay-a5-humas',
+  'powerplay-a5-performers', 'powerplay-a5-retro-cream',
+  'powerplay-arcade', 'powerplay-cream', 'powerplay-lenong', 'powerplay-ondel',
+  'powerplay-indigo', 'powerplay-tanjidor', 'powerplay-pasar-malam', 'powerplay-batik',
+  'powerplay-monas', 'powerplay-kembang', 'powerplay-galeri', 'powerplay-ungu',
+  'spotify-player', 'cinema-ticket', 'baroque-gold', 'pixel-arcade', 'denim-checker',
+  'scallop-pastel', 'arch-sunset', 'mega-mendung', 'espresso-luxe', 'botanical-night',
+  'signature', 'film', 'ribbon', 'gingham', 'garden', 'cherry', 'journal', 'ticket', 'custom',
+];
 const HEX_COLOR_REGEX = /^#[0-9a-fA-F]{6}$/;
 
 function sanitizeAssetUrl(url?: string | null): string | null {
@@ -1150,12 +1441,18 @@ router.post('/:slug/upload', authMiddleware, requireRole(['ORGANIZER', 'ADMIN'])
               mediaExpiresAt.setDate(mediaExpiresAt.getDate() + event.retentionDays);
             }
 
+            const origStat = fs.statSync(originalFilePath);
             const record = await prisma.media.create({
               data: {
                 eventId: event.id,
                 type: mediaType,
                 thumbnailUrl: urls.thumbnailUrl,
                 previewUrl: urls.previewUrl,
+                originalFilename,
+                originalName: safeFilename,
+                originalMimeType: mimeType || null,
+                originalSize: origStat.size,
+                driveSyncStatus: isGDriveConfigured() ? 'PENDING' : 'NONE',
                 aiStatus: 'PENDING',
                 priority,
                 expiresAt: mediaExpiresAt,
@@ -1209,7 +1506,7 @@ router.get('/:slug/queue', authMiddleware, async (req: AuthRequest, res: Respons
   try {
     const event = await prisma.event.findUnique({
       where: { slug },
-      select: { id: true, slug: true, title: true, organizerId: true },
+      select: { id: true, slug: true, title: true, organizerId: true, driveFolderId: true },
     });
 
     if (!event) {
@@ -1223,13 +1520,38 @@ router.get('/:slug/queue', authMiddleware, async (req: AuthRequest, res: Respons
       });
     }
 
-    const [pendingPhotos, pendingVideos, processingPhotos, processingVideos, doneCount, failedCount] = await Promise.all([
+    const [
+      pendingPhotos,
+      pendingVideos,
+      processingPhotos,
+      processingVideos,
+      doneCount,
+      failedCount,
+      driveUploaded,
+      drivePending,
+      driveUploading,
+      driveFailed,
+      driveNone,
+      driveSkipped,
+      drivePrunedAgg,
+    ] = await Promise.all([
       prisma.media.count({ where: { eventId: event.id, aiStatus: 'PENDING', type: 'PHOTO' } }),
       prisma.media.count({ where: { eventId: event.id, aiStatus: 'PENDING', type: 'VIDEO' } }),
       prisma.media.count({ where: { eventId: event.id, aiStatus: 'PROCESSING', type: 'PHOTO' } }),
       prisma.media.count({ where: { eventId: event.id, aiStatus: 'PROCESSING', type: 'VIDEO' } }),
       prisma.media.count({ where: { eventId: event.id, aiStatus: 'DONE' } }),
       prisma.media.count({ where: { eventId: event.id, aiStatus: 'FAILED' } }),
+      prisma.media.count({ where: { eventId: event.id, driveSyncStatus: 'UPLOADED' } }),
+      prisma.media.count({ where: { eventId: event.id, driveSyncStatus: 'PENDING' } }),
+      prisma.media.count({ where: { eventId: event.id, driveSyncStatus: 'UPLOADING' } }),
+      prisma.media.count({ where: { eventId: event.id, driveSyncStatus: 'FAILED' } }),
+      prisma.media.count({ where: { eventId: event.id, driveSyncStatus: 'NONE' } }),
+      prisma.media.count({ where: { eventId: event.id, driveSyncStatus: 'SKIPPED' } }),
+      prisma.media.aggregate({
+        where: { eventId: event.id, originalPrunedAt: { not: null } },
+        _sum: { originalSize: true },
+        _count: { id: true },
+      }),
     ]);
 
     const pendingCount = pendingPhotos + pendingVideos;
@@ -1251,15 +1573,26 @@ router.get('/:slug/queue', authMiddleware, async (req: AuthRequest, res: Respons
         type: true,
         thumbnailUrl: true,
         previewUrl: true,
+        originalName: true,
+        originalSize: true,
         aiStatus: true,
         aiRetries: true,
         aiError: true,
+        driveSyncStatus: true,
+        driveUrl: true,
+        driveDownloadUrl: true,
+        driveSyncError: true,
+        driveSyncedAt: true,
+        originalPrunedAt: true,
         leaseExpiresAt: true,
         lockedBy: true,
         createdAt: true,
         processedAt: true,
       },
     });
+
+    const driveCfg = getEffectiveGDriveConfig();
+    const driveAuthMode = getGDriveAuthMode();
 
     res.json({
       success: true,
@@ -1273,6 +1606,27 @@ router.get('/:slug/queue', authMiddleware, async (req: AuthRequest, res: Respons
         total: totalCount,
         searchable: doneCount,
         uploaded: totalCount,
+      },
+      drive: {
+        configured: driveAuthMode !== 'unconfigured',
+        enabled: driveCfg.enabled,
+        authMode: driveAuthMode,
+        connectedEmail: driveCfg.connectedEmail,
+        rootFolderId: driveCfg.rootFolderId || null,
+        eventDriveFolderId: event.driveFolderId || null,
+        eventDriveFolderUrl: event.driveFolderId
+          ? `https://drive.google.com/drive/folders/${event.driveFolderId}`
+          : driveCfg.rootFolderId
+          ? `https://drive.google.com/drive/folders/${driveCfg.rootFolderId}`
+          : null,
+        uploaded: driveUploaded,
+        pending: drivePending,
+        uploading: driveUploading,
+        failed: driveFailed,
+        none: driveNone,
+        skipped: driveSkipped,
+        prunedCount: drivePrunedAgg._count.id || 0,
+        bytesFreed: Number(drivePrunedAgg._sum.originalSize || 0),
       },
       throughput: {
         avgPhotoSeconds: 1.5,

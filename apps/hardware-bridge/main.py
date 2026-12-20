@@ -13,7 +13,7 @@ import time
 from contextlib import asynccontextmanager
 from typing import Any, Dict, List, Optional
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 import uvicorn
@@ -54,7 +54,7 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# Enable CORS for local Next.js kiosk and Electron
+# Enable CORS for local Next.js kiosk, HTTPS VPS booth origin, and Electron
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -64,10 +64,22 @@ app.add_middleware(
 )
 
 
+@app.middleware("http")
+async def add_private_network_access_header(request: Request, call_next):
+    """Allow Chrome/Edge Private Network Access (HTTPS public origin -> 127.0.0.1:8765)."""
+    response = await call_next(request)
+    if request.headers.get("access-control-request-private-network") == "true" or request.method == "OPTIONS":
+        response.headers["Access-Control-Allow-Private-Network"] = "true"
+    return response
+
+
 # --- DTO Models ---
 class CaptureRequest(BaseModel):
     output_path: Optional[str] = None
     generate_clip: bool = True
+    mirror: bool = False
+    return_base64: bool = False
+    max_dim: int = 2400
 
 
 class SwitchAdapterRequest(BaseModel):
@@ -167,7 +179,10 @@ async def capture_photo(req: CaptureRequest):
 
     result = await camera_manager.capture_high_res(
         output_path=output_path,
-        generate_clip=req.generate_clip
+        generate_clip=req.generate_clip,
+        mirror=req.mirror,
+        return_base64=req.return_base64,
+        max_dim=req.max_dim,
     )
 
     if not result.success:
@@ -206,6 +221,7 @@ def print_silent(req: PrintJobRequest) -> PrintJobResult:
     """Dispatches 300 DPI print job to OS print spooler silently."""
     result = printer_spooler.print_silent(req)
     if not result.success:
+        print(f"[CAM. Hardware Bridge] Print failed [{result.status}] on '{result.printer_name}': {result.error}")
         raise HTTPException(status_code=500, detail=result.error or "Silent print failed")
     return result
 
@@ -270,6 +286,7 @@ def run_self_test() -> int:
     # 1. Camera Manager Test
     print("\n[1/5] Testing Camera Manager & Adapter...")
     async def _test_camera():
+        os.environ["USE_PHYSICAL_WEBCAM"] = "1"
         mgr = CameraManager()
         await mgr.initialize()
         status = mgr.get_telemetry()

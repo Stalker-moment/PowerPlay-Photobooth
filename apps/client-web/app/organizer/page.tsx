@@ -1,5 +1,6 @@
 'use client';
 import { useLanguage } from '../../components/LanguageProvider';
+import { useConfirmation } from '../../components/ConfirmationDialog';
 
 import { useEffect, useState, useRef, Suspense } from 'react';
 import Link from 'next/link';
@@ -52,6 +53,7 @@ import {
   Film,
   Copy,
   CheckCircle,
+  HardDrive,
 } from 'lucide-react';
 import Navbar from '../../components/Navbar';
 import UserAuthModal from '../../components/UserAuthModal';
@@ -96,6 +98,7 @@ import {
   getEventMedia,
   BoothSessionHistoryItem,
   MediaItem,
+  triggerGDriveSync,
 } from '../../lib/api';
 
 export default function OrganizerDashboardPage() {
@@ -109,6 +112,7 @@ export default function OrganizerDashboardPage() {
 
 function OrganizerDashboardContent() {
   const {t,language} = useLanguage();
+  const { confirm: confirmModal } = useConfirmation();
   const searchParams = useSearchParams();
   const preselectedEventSlug = searchParams.get('event');
 
@@ -252,7 +256,14 @@ function OrganizerDashboardContent() {
   };
 
   const handleDeleteMedia = async (mediaId: number) => {
-    if (!confirm('Apakah Anda yakin ingin menghapus foto ini secara permanen?')) return;
+    const ok = await confirmModal({
+      title: 'Hapus Media',
+      description: 'Apakah Anda yakin ingin menghapus foto ini secara permanen?',
+      danger: true,
+      confirmLabel: 'Hapus Permanen',
+      cancelLabel: 'Batal',
+    });
+    if (!ok) return;
     setDeletingMediaId(mediaId);
     try {
       await deleteMedia(mediaId);
@@ -328,6 +339,29 @@ function OrganizerDashboardContent() {
   const [eventQueue, setEventQueue] = useState<EventQueueResponse | null>(null);
   const [loadingQueue, setLoadingQueue] = useState(false);
   const [retryingQueue, setRetryingQueue] = useState(false);
+  const [syncingQueueDrive, setSyncingQueueDrive] = useState(false);
+  const [queueDriveMsg, setQueueDriveMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const handleSyncQueueDrive = async () => {
+    if (!queueEventSlug) return;
+    setSyncingQueueDrive(true);
+    setQueueDriveMsg(null);
+    try {
+      const res = await triggerGDriveSync(queueEventSlug);
+      setQueueDriveMsg({
+        ok: true,
+        text: `Sinkronisasi Google Drive dijalankan (${res.result?.immediateBatch?.uploaded || 0} terunggah langsung, ${res.gdrive.counts.pending} dalam antrean).`,
+      });
+      await loadQueueData(queueEventSlug, true);
+    } catch (err: any) {
+      setQueueDriveMsg({
+        ok: false,
+        text: err?.message || 'Gagal menjalankan sinkronisasi Google Drive.',
+      });
+    } finally {
+      setSyncingQueueDrive(false);
+    }
+  };
 
   // Create Event Form state
   const [showNewEventModal, setShowNewEventModal] = useState(false);
@@ -426,10 +460,10 @@ function OrganizerDashboardContent() {
         setEvents(evs);
         setCollections(cols);
         setBoothHistory(history || []);
-        if (!selectedUploadEventSlug && evs.length > 0) {
+        if (evs.length > 0 && (!selectedUploadEventSlug || !evs.some((ev) => ev.slug === selectedUploadEventSlug))) {
           setSelectedUploadEventSlug(evs[0].slug);
         }
-        if (!queueEventSlug && evs.length > 0) {
+        if (evs.length > 0 && (!queueEventSlug || !evs.some((ev) => ev.slug === queueEventSlug))) {
           setQueueEventSlug(evs[0].slug);
         }
       })
@@ -770,6 +804,7 @@ function OrganizerDashboardContent() {
       const filesArray = Array.from(e.target.files);
       setUploadFiles((prev) => [...prev, ...filesArray]);
     }
+    e.target.value = '';
   };
 
   const handleStartUpload = async () => {
@@ -909,37 +944,44 @@ function OrganizerDashboardContent() {
   };
 
   return (
-    <main className="cam-page cam-existing-page min-h-screen bg-[#F3F7FC] text-[#223751] font-sans pb-28">
+    <main className="min-h-screen bg-[#FAF4E6] text-[#1D304D] font-sans pb-24">
       <Navbar user={user} onOpenAuth={() => setShowAuthModal(true)} onOpenSelfie={handleOpenBooth} />
 
-      {notice && <div className="cam-inline-notice studio-container" role={notice.error ? 'alert' : 'status'}><p>{notice.text}</p><button onClick={() => setNotice(null)} aria-label={t('Close modal')}><X size={16}/></button></div>}
+      {notice && <div className="cam-inline-notice studio-container" role={notice.error ? 'alert' : 'status'}><p>{notice.text}</p><button type="button" className="cam-icon-button" onClick={() => setNotice(null)} aria-label={t('Close modal')}><X size={16}/></button></div>}
       {/* Header Banner */}
-      <section className="border-b border-[#223751]/10 bg-white/70">
-        <div className="max-w-7xl mx-auto px-6 py-10">
-          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-6">
+      <section className="max-w-7xl mx-auto px-4 sm:px-6 pt-6 sm:pt-8">
+        <div className="bg-[#FFFDF8] rounded-3xl border border-[#1D304D]/14 overflow-hidden shadow-[0_18px_40px_-22px_rgba(29,48,77,0.16)]">
+          <div className="pp-gigi-balang pp-gigi-balang-sm" aria-hidden="true" />
+          <div className="p-6 sm:p-8">
+          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-5">
             <div>
-              <div className="flex items-center gap-2 mb-2">
-                <span className="px-2.5 py-0.5 bg-[#223751] text-white rounded text-[11px] font-mono uppercase tracking-wider">
+              <div className="flex flex-wrap items-center gap-2 mb-2">
+                <span className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#D12730]">
                   {t("Organiser studio")}</span>
                 {(user?.role === 'ORGANIZER' || user?.role === 'ADMIN') ? (
-                  <span className="px-2.5 py-0.5 bg-emerald-100 text-emerald-800 rounded text-[11px] font-mono flex items-center gap-1">
+                  <span className="px-2.5 py-0.5 bg-emerald-50 text-emerald-800 border border-emerald-200 rounded-md text-[11px] font-semibold flex items-center gap-1">
                     <ShieldCheck size={12} /> {t("Organiser account")}</span>
                 ) : (
-                  <span className="px-2.5 py-0.5 bg-amber-100 text-amber-800 rounded text-[11px] font-mono">
+                  <span className="px-2.5 py-0.5 bg-amber-50 text-amber-800 border border-amber-200 rounded-md text-[11px] font-semibold">
                     {t("Guest mode")}</span>
                 )}
               </div>
-              <h1 className="text-3xl md:text-4xl font-serif font-light text-[#223751]">
-                {t("A home for every event")}</h1>
-              <p className="text-sm text-gray-600 font-sans mt-1">
+              <h1 className="font-display text-2xl sm:text-4xl font-extrabold tracking-tight text-[#1D304D]">
+                {language === 'id' ? 'Studio Acara & Dokumentasi' : t("A home for every event")}</h1>
+              <p className="text-sm text-[#52647D] mt-1.5 max-w-2xl leading-relaxed">
                 {t("Create an event, gather it into a collection, share its link, and upload memories for your guests.")}</p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3">
-              <Link href="/portal" className="px-4 py-2 border border-[#223751]/20 rounded text-sm">{language === 'id' ? 'Portal panitia' : 'Staff portal'}</Link>
+            <div className="flex flex-wrap items-center gap-2.5">
+              {user?.role === 'ADMIN' && (
+                <Link href="/portal" className="px-4 py-2.5 border border-[#1D304D]/16 bg-white hover:bg-[#FAF4E6] rounded-xl text-xs font-semibold text-[#1D304D] transition-colors">
+                  {language === 'id' ? 'Dashboard Admin' : 'Admin Dashboard'}
+                </Link>
+              )}
               <button
+                type="button"
                 onClick={() => setShowNewEventModal(true)}
-                className="px-5 py-2.5 bg-[#5076AE] hover:bg-[#3d5e8f] text-white rounded text-xs font-mono uppercase tracking-wider flex items-center gap-2 shadow-sm transition-all"
+                className="px-5 py-2.5 bg-[#D12730] hover:bg-[#9d1b30] text-[#FFFDF8] rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 shadow-[0_6px_16px_-8px_rgba(184,33,58,0.5)] transition-colors cursor-pointer"
               >
                 <Plus size={15} />
                 <span>{t("Create event")}</span>
@@ -948,45 +990,47 @@ function OrganizerDashboardContent() {
           </div>
 
           {/* Quick Metrics */}
-          <div className="mt-8 pt-6 border-t border-[#223751]/10 flex flex-wrap items-center gap-8 text-xs font-mono">
-            <div>
-              <span className="text-gray-400 uppercase tracking-widest block text-[10px]">{t("Events")}</span>
-              <span className="text-xl font-bold text-[#223751]">{events.length}</span>
+          <div className="mt-6 pt-5 border-t border-[#1D304D]/10 grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3.5 text-xs">
+            <div className="p-3.5 rounded-xl bg-[#FAF4E6] border border-[#1D304D]/10">
+              <span className="text-[#52647D] font-mono uppercase tracking-wider block text-[10px]">{t("Events")}</span>
+              <span className="font-display text-2xl font-extrabold text-[#1D304D]">{events.length}</span>
             </div>
-            <div>
-              <span className="text-gray-400 uppercase tracking-widest block text-[10px]">{t("Collections")}</span>
-              <span className="text-xl font-bold text-[#223751]">{collections.length}</span>
+            <div className="p-3.5 rounded-xl bg-[#FAF4E6] border border-[#1D304D]/10">
+              <span className="text-[#52647D] font-mono uppercase tracking-wider block text-[10px]">{t("Collections")}</span>
+              <span className="font-display text-2xl font-extrabold text-[#1D304D]">{collections.length}</span>
             </div>
-            <div>
-              <span className="text-gray-400 uppercase tracking-widest block text-[10px]">{t("Photos & videos managed")}</span>
-              <span className="text-xl font-bold text-[#223751]">
+            <div className="p-3.5 rounded-xl bg-[#FAF4E6] border border-[#1D304D]/10">
+              <span className="text-[#52647D] font-mono uppercase tracking-wider block text-[10px]">{t("Photos & videos managed")}</span>
+              <span className="font-display text-2xl font-extrabold text-[#1D304D]">
                 {events.reduce((acc, ev) => acc + (ev.mediaCount || 0), 0)}
               </span>
             </div>
-            <div>
-              <span className="text-gray-400 uppercase tracking-widest block text-[10px]">{t("Sesi Photobooth")}</span>
-              <span className="text-xl font-bold text-[#223751]">{boothHistory.length}</span>
+            <div className="p-3.5 rounded-xl bg-[#FAF4E6] border border-[#1D304D]/10">
+              <span className="text-[#52647D] font-mono uppercase tracking-wider block text-[10px]">{t("Sesi Photobooth")}</span>
+              <span className="font-display text-2xl font-extrabold text-[#1D304D]">{boothHistory.length}</span>
             </div>
-            <div>
-              <span className="text-gray-400 uppercase tracking-widest block text-[10px]">{t("Total Cetak")}</span>
-              <span className="text-xl font-bold text-[#223751]">
+            <div className="p-3.5 rounded-xl bg-[#FAF4E6] border border-[#1D304D]/10 col-span-2 sm:col-span-1">
+              <span className="text-[#52647D] font-mono uppercase tracking-wider block text-[10px]">{t("Total Cetak")}</span>
+              <span className="font-display text-2xl font-extrabold text-[#1D304D]">
                 {boothHistory.reduce((acc, s) => acc + (s.printCount || 0), 0)}
               </span>
             </div>
+          </div>
           </div>
         </div>
       </section>
 
       {/* Main Container */}
-      <div className="max-w-7xl mx-auto px-6 mt-8">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 mt-6">
         {/* Navigation Tabs */}
-        <div className="flex items-center gap-3 border-b border-[#223751]/15 pb-4 mb-8 overflow-x-auto scrollbar-none">
+        <div className="flex items-center gap-2 border-b border-[#1D304D]/12 pb-4 mb-6 overflow-x-auto scrollbar-none">
           <button
+            type="button"
             onClick={() => setActiveTab('events')}
-            className={`px-5 py-2.5 rounded text-xs font-mono uppercase tracking-wider transition-all flex items-center gap-2 shrink-0 ${
+            className={`px-4 py-2.5 rounded-xl border text-xs font-semibold transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
               activeTab === 'events'
-                ? 'bg-[#223751] text-white shadow-sm'
-                : 'bg-white/80 text-gray-600 hover:text-[#223751] hover:bg-white'
+                ? 'bg-[#1D304D] text-[#FFFDF8] border-[#1D304D]'
+                : 'bg-[#FFFDF8] text-[#1D304D] border-[#1D304D]/14 hover:border-[#1D304D]/35'
             }`}
           >
             <Camera size={15} />
@@ -994,11 +1038,12 @@ function OrganizerDashboardContent() {
           </button>
 
           <button
+            type="button"
             onClick={() => setActiveTab('history')}
-            className={`px-5 py-2.5 rounded text-xs font-mono uppercase tracking-wider transition-all flex items-center gap-2 shrink-0 ${
+            className={`px-4 py-2.5 rounded-xl border text-xs font-semibold transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
               activeTab === 'history'
-                ? 'bg-[#223751] text-white shadow-sm'
-                : 'bg-white/80 text-gray-600 hover:text-[#223751] hover:bg-white'
+                ? 'bg-[#1D304D] text-[#FFFDF8] border-[#1D304D]'
+                : 'bg-[#FFFDF8] text-[#1D304D] border-[#1D304D]/14 hover:border-[#1D304D]/35'
             }`}
           >
             <History size={15} />
@@ -1006,11 +1051,12 @@ function OrganizerDashboardContent() {
           </button>
 
           <button
+            type="button"
             onClick={() => setActiveTab('collections')}
-            className={`px-5 py-2.5 rounded text-xs font-mono uppercase tracking-wider transition-all flex items-center gap-2 shrink-0 ${
+            className={`px-4 py-2.5 rounded-xl border text-xs font-semibold transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
               activeTab === 'collections'
-                ? 'bg-[#223751] text-white shadow-sm'
-                : 'bg-white/80 text-gray-600 hover:text-[#223751] hover:bg-white'
+                ? 'bg-[#1D304D] text-[#FFFDF8] border-[#1D304D]'
+                : 'bg-[#FFFDF8] text-[#1D304D] border-[#1D304D]/14 hover:border-[#1D304D]/35'
             }`}
           >
             <Layers size={15} />
@@ -1018,11 +1064,12 @@ function OrganizerDashboardContent() {
           </button>
 
           <button
+            type="button"
             onClick={() => setActiveTab('upload')}
-            className={`px-5 py-2.5 rounded text-xs font-mono uppercase tracking-wider transition-all flex items-center gap-2 shrink-0 ${
+            className={`px-4 py-2.5 rounded-xl border text-xs font-semibold transition-all flex items-center gap-2 shrink-0 cursor-pointer ${
               activeTab === 'upload'
-                ? 'bg-[#223751] text-white shadow-sm'
-                : 'bg-white/80 text-gray-600 hover:text-[#223751] hover:bg-white'
+                ? 'bg-[#1D304D] text-[#FFFDF8] border-[#1D304D]'
+                : 'bg-white text-[#1E2D4D] hover:bg-white'
             }`}
           >
             <UploadCloud size={15} />
@@ -1030,11 +1077,12 @@ function OrganizerDashboardContent() {
           </button>
 
           <button
+            type="button"
             onClick={() => setActiveTab('queue')}
-            className={`px-5 py-2.5 rounded text-xs font-mono uppercase tracking-wider transition-all flex items-center gap-2 shrink-0 ${
+            className={`px-4 py-2.5 rounded-xl border border-[#2B2B2B]/12 text-xs font-black tracking-wide transition-all flex items-center gap-2 shrink-0 ${
               activeTab === 'queue'
-                ? 'bg-[#223751] text-white shadow-sm'
-                : 'bg-white/80 text-gray-600 hover:text-[#223751] hover:bg-white'
+                ? 'bg-[#425D9A] text-white shadow-2xs'
+                : 'bg-white text-[#1E2D4D] hover:bg-white'
             }`}
           >
             <Clock size={15} />
@@ -1042,11 +1090,12 @@ function OrganizerDashboardContent() {
           </button>
 
           <button
+            type="button"
             onClick={() => setActiveTab('leads')}
-            className={`px-5 py-2.5 rounded text-xs font-mono uppercase tracking-wider transition-all flex items-center gap-2 shrink-0 ${
+            className={`px-4 py-2.5 rounded-xl border border-[#2B2B2B]/12 text-xs font-black tracking-wide transition-all flex items-center gap-2 shrink-0 ${
               activeTab === 'leads'
-                ? 'bg-[#223751] text-white shadow-sm'
-                : 'bg-white/80 text-gray-600 hover:text-[#223751] hover:bg-white'
+                ? 'bg-[#425D9A] text-white shadow-2xs'
+                : 'bg-white text-[#1E2D4D] hover:bg-white'
             }`}
           >
             <Users size={15} />
@@ -1244,9 +1293,9 @@ function OrganizerDashboardContent() {
                           <span>{t("Upload")}</span>
                         </button>
 
-                        <button
+                        <button type="button" aria-label={t("Copy event link")}
                           onClick={() => copyShareLink(ev.slug, false, ev.accessKey)}
-                          className="px-2.5 py-1.5 border border-[#223751]/20 bg-white hover:bg-gray-100 rounded transition-colors"
+                          className="cam-icon-button px-2.5 py-1.5 border border-[#223751]/20 bg-white hover:bg-gray-100 rounded transition-colors"
                           title={t("Copy event link")}
                         >
                           {copiedSlug === ev.slug ? <Check size={14} className="text-emerald-600" /> : <Share2 size={14} />}
@@ -1268,7 +1317,7 @@ function OrganizerDashboardContent() {
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-6 border-b border-gray-100">
                 <div>
                   <div className="flex items-center gap-2 mb-1">
-                    <span className="px-2 py-0.5 bg-[#FFCF36] text-[#223751] font-bold text-[10px] font-mono uppercase tracking-wider rounded">
+                    <span className="px-2 py-0.5 bg-[#FFD100] text-[#223751] font-bold text-[10px] font-mono uppercase tracking-wider rounded">
                       POWERPLAY 3.0 MONITOR
                     </span>
                     <h2 className="text-lg font-serif font-semibold text-[#223751]">
@@ -1299,10 +1348,10 @@ function OrganizerDashboardContent() {
                     <span>{t("Export CSV")}</span>
                   </button>
 
-                  <button
+                  <button type="button" aria-label={t("Muat ulang riwayat")}
                     onClick={loadHistoryData}
                     disabled={loadingHistory}
-                    className="p-2 border border-[#223751]/20 bg-white hover:bg-gray-50 text-gray-700 rounded transition-colors"
+                    className="cam-icon-button p-2 border border-[#223751]/20 bg-white hover:bg-gray-50 text-gray-700 rounded transition-colors"
                     title={t("Muat ulang riwayat")}
                   >
                     <RefreshCw size={14} className={loadingHistory ? 'animate-spin' : ''} />
@@ -1410,7 +1459,7 @@ function OrganizerDashboardContent() {
                 }`}
               >
                 <span>{reprintMessage.text}</span>
-                <button onClick={() => setReprintMessage(null)} className="text-gray-400 hover:text-gray-600">
+                <button type="button" aria-label={t('Close')} onClick={() => setReprintMessage(null)} className="cam-icon-button text-gray-400 hover:text-gray-600">
                   <X size={14} />
                 </button>
               </div>
@@ -1469,7 +1518,7 @@ function OrganizerDashboardContent() {
                       {/* Video Available Badge */}
                       {session.videoUrl && (
                         <div className="absolute top-2 left-2 px-2 py-1 bg-black/75 backdrop-blur-sm rounded text-[10px] font-mono text-white flex items-center gap-1">
-                          <Play size={10} className="text-[#FFCF36] fill-[#FFCF36]" />
+                          <Play size={10} className="text-[#FFD100] fill-[#FFCF36]" />
                           <span>30 FPS Video</span>
                         </div>
                       )}
@@ -1831,7 +1880,7 @@ function OrganizerDashboardContent() {
                 onDragOver={(event) => event.preventDefault()}
                 onDrop={(event) => { event.preventDefault(); if(!uploading) setUploadFiles((prev) => [...prev, ...Array.from(event.dataTransfer.files)]); }}
                 onClick={() => { if(!uploading) fileInputRef.current?.click(); }}
-                className="border-2 border-dashed border-[#5076AE]/40 hover:border-[#5076AE] bg-[#F3F7FC]/60 rounded-xl p-8 text-center cursor-pointer transition-colors mb-6"
+                className={`border-2 border-dashed border-[#174C48]/35 hover:border-[#84254F] bg-[#FAF6EB] rounded-xl text-center cursor-pointer transition-colors mb-4 ${uploadFiles.length > 0 ? 'p-5' : 'p-7'}`}
               >
                 <input
                   type="file"
@@ -1841,68 +1890,95 @@ function OrganizerDashboardContent() {
                   accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime"
                   className="hidden"
                 />
-                <Camera size={36} className="text-[#5076AE] mx-auto mb-3" />
-                <h4 className="text-sm font-serif font-medium text-[#223751] mb-1">
+                <Camera size={uploadFiles.length > 0 ? 28 : 34} className="text-[#84254F] mx-auto mb-2" />
+                <h4 className="text-sm font-bold text-[#17352F] mb-1">
                   {t("Choose files or drag them here")}</h4>
-                <p className="text-xs text-gray-500 font-sans">
+                <p className="text-xs text-[#48625A] font-sans">
                   {t("JPG, PNG, WebP, MP4, MOV · photos up to 15 MB, videos up to 3 GB")}</p>
               </div>
 
-              {/* Staged files list */}
-              {uploadFiles.length > 0 && (
-                <div className="mb-6">
-                  <div className="flex items-center justify-between text-xs font-mono text-gray-600 mb-2">
-                    <span>{uploadFiles.length} {" "}{t("files selected:")}</span>
-                    <button
-                      disabled={uploading}
-                      onClick={() => setUploadFiles([])}
-                      className="text-red-600 hover:underline"
-                    >
-                      {t("Clear selection")}</button>
-                  </div>
-                  <div className="max-h-48 overflow-y-auto space-y-1.5 border border-[#223751]/10 rounded-lg p-2 bg-gray-50/50">
-                    {uploadFiles.map((f, i) => (
-                      <div
-                        key={i}
-                        className="flex items-center justify-between text-xs font-mono text-gray-700 bg-white p-2 rounded border border-gray-100"
-                      >
-                        <span className="truncate max-w-[70%]">{f.name}</span>
-                        <span className="text-gray-400">{(f.size / (1024 * 1024)).toFixed(1)} MB</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Progress & Upload Button */}
+              {/* Primary Upload CTA & Progress — always visible right above file list */}
               {uploading ? (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between text-xs font-mono text-gray-600">
+                <div className="mb-5 p-4 rounded-xl bg-[#FAF6EB] border border-[#174C48]/20 space-y-2.5">
+                  <div className="flex items-center justify-between text-xs font-mono font-semibold text-[#17352F]">
                     <span>{t("Uploading file")}{" "}{uploadProgress.current} {" "}{t("of")}{" "}{uploadProgress.total}...</span>
-                    <span>{Math.round((uploadProgress.current / uploadProgress.total) * 100)}%</span>
+                    <span>{Math.round((uploadProgress.current / Math.max(1, uploadProgress.total)) * 100)}%</span>
                   </div>
-                  <div className="w-full bg-gray-200 h-2 rounded-full overflow-hidden">
+                  <div className="w-full bg-[#E5D7B8] h-2.5 rounded-full overflow-hidden">
                     <div
-                      className="bg-[#5076AE] h-full transition-all duration-300"
-                      style={{ width: `${(uploadProgress.current / uploadProgress.total) * 100}%` }}
+                      className="bg-[#84254F] h-full transition-all duration-300"
+                      style={{ width: `${(uploadProgress.current / Math.max(1, uploadProgress.total)) * 100}%` }}
                     />
                   </div>
                 </div>
               ) : (
-                <button
-                  disabled={uploadFiles.length === 0 || !selectedUploadEventSlug}
-                  onClick={handleStartUpload}
-                  className="w-full py-3.5 bg-[#223751] hover:bg-[#5076AE] disabled:bg-gray-300 text-white rounded font-mono text-xs uppercase tracking-wider transition-colors shadow-sm flex items-center justify-center gap-2"
-                >
-                  <UploadCloud size={16} />
-                  <span>{t("Upload (")}{uploadFiles.length} {" "}{t("files)")}</span>
-                </button>
+                <div className="mb-5">
+                  <button
+                    type="button"
+                    disabled={uploadFiles.length === 0 || !selectedUploadEventSlug}
+                    onClick={handleStartUpload}
+                    className="w-full py-3.5 px-5 bg-[#84254F] hover:bg-[#9B305C] disabled:bg-[#E7DCC5] disabled:text-[#7A6D5A] text-white font-bold text-sm rounded-xl transition-all shadow-[3px_4px_0_#5B1C39] disabled:shadow-none flex items-center justify-center gap-2.5 cursor-pointer disabled:cursor-not-allowed"
+                  >
+                    <UploadCloud size={18} />
+                    <span>
+                      {uploadFiles.length > 0
+                        ? (language === 'id'
+                            ? `Unggah ${uploadFiles.length} File ke Acara Sekarang`
+                            : `Upload ${uploadFiles.length} Files Now`)
+                        : (language === 'id'
+                            ? 'Pilih File Terlebih Dahulu untuk Mengunggah'
+                            : 'Select Files First to Upload')}
+                    </span>
+                  </button>
+                </div>
               )}
 
               {uploadSuccessMsg && (
-                <div className="mt-4 p-4 bg-emerald-50 border border-emerald-200 rounded-lg text-xs font-sans text-emerald-800 flex items-start gap-2">
+                <div className="mb-5 p-4 bg-emerald-50 border border-emerald-200 rounded-xl text-xs font-sans text-emerald-800 flex items-start gap-2">
                   <CheckCircle2 size={16} className="text-emerald-600 shrink-0 mt-0.5" />
                   <span>{uploadSuccessMsg}</span>
+                </div>
+              )}
+
+              {/* Staged files list */}
+              {uploadFiles.length > 0 && (
+                <div>
+                  <div className="flex items-center justify-between text-xs font-mono text-[#48625A] mb-2">
+                    <span>
+                      {uploadFiles.length} {t("files selected:")}{" "}
+                      <strong className="text-[#17352F]">
+                        ({(uploadFiles.reduce((acc, f) => acc + f.size, 0) / (1024 * 1024)).toFixed(1)} MB)
+                      </strong>
+                    </span>
+                    <button
+                      type="button"
+                      disabled={uploading}
+                      onClick={() => setUploadFiles([])}
+                      className="text-red-600 hover:underline font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      {t("Clear selection")}</button>
+                  </div>
+                  <div className="max-h-52 overflow-y-auto space-y-1.5 border border-[#17352F]/12 rounded-xl p-2 bg-[#FAF6EB]/65">
+                    {uploadFiles.map((f, i) => (
+                      <div
+                        key={`${f.name}-${f.size}-${i}`}
+                        className="flex items-center justify-between gap-2 text-xs font-mono text-[#17352F] bg-white px-2.5 py-2 rounded-lg border border-[#17352F]/8"
+                      >
+                        <span className="truncate flex-1">{f.name}</span>
+                        <span className="text-[#6B7E76] shrink-0">{(f.size / (1024 * 1024)).toFixed(1)} MB</span>
+                        {!uploading && (
+                          <button
+                            type="button"
+                            aria-label={`Hapus ${f.name}`}
+                            onClick={() => setUploadFiles((prev) => prev.filter((_, idx) => idx !== i))}
+                            className="p-0.5 text-[#6B7E76] hover:text-red-600 transition-colors cursor-pointer"
+                          >
+                            <X size={14} />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
@@ -1942,10 +2018,10 @@ function OrganizerDashboardContent() {
                       </option>
                     ))}
                   </select>
-                  <button
+                  <button type="button" aria-label={t("Refresh queue")}
                     onClick={() => loadQueueData(queueEventSlug)}
                     disabled={loadingQueue}
-                    className="p-1.5 border border-[#223751]/20 rounded hover:bg-gray-100 transition-colors"
+                    className="cam-icon-button p-1.5 border border-[#223751]/20 rounded hover:bg-gray-100 transition-colors"
                     title={t("Refresh queue")}
                   >
                     <RefreshCw size={14} className={loadingQueue ? 'animate-spin text-[#5076AE]' : 'text-gray-600'} />
@@ -1972,6 +2048,104 @@ function OrganizerDashboardContent() {
                       {eventQueue.queue.searchable} / {eventQueue.queue.uploaded} {t("ready to search")}
                     </span>
                   </div>
+                </div>
+              )}
+
+              {/* Google Drive Auto-Sync Status Card */}
+              {eventQueue?.drive && (
+                <div className="mb-6 p-4 rounded-xl border border-[#223751]/15 bg-[#FAF7F0] space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-start gap-2.5">
+                      <div
+                        className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
+                          eventQueue.drive.configured
+                            ? 'bg-emerald-700 text-white'
+                            : 'bg-amber-600 text-white'
+                        }`}
+                      >
+                        <HardDrive size={17} />
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-xs font-bold text-[#223751]">
+                            Google Drive Full-Size Sync
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                              eventQueue.drive.configured
+                                ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                                : 'bg-amber-100 text-amber-800 border border-amber-300'
+                            }`}
+                          >
+                            {eventQueue.drive.configured
+                              ? eventQueue.drive.authMode === 'oauth2'
+                                ? 'Terhubung · OAuth2'
+                                : 'Terhubung · Service Account'
+                              : 'Belum Terhubung'}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-gray-600 mt-0.5">
+                          {eventQueue.drive.configured ? (
+                            <>
+                              {eventQueue.drive.connectedEmail ? `Akun: ${eventQueue.drive.connectedEmail} · ` : ''}
+                              <strong>{eventQueue.drive.uploaded}</strong> / {eventQueue.queue.uploaded} di Google Drive
+                              {eventQueue.drive.pending + eventQueue.drive.uploading > 0 &&
+                                ` · ${eventQueue.drive.pending + eventQueue.drive.uploading} antre`}
+                              {eventQueue.drive.failed > 0 && ` · ${eventQueue.drive.failed} gagal`}
+                              {eventQueue.drive.bytesFreed > 0 &&
+                                ` · Hemat ${(eventQueue.drive.bytesFreed / (1024 * 1024)).toFixed(1)} MB disk`}
+                            </>
+                          ) : (
+                            'Foto asli resolusi penuh saat ini tersimpan di disk lokal server. Hubungkan Google Drive untuk auto-upload & hemat storage VPS.'
+                          )}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 flex-wrap shrink-0">
+                      {eventQueue.drive.eventDriveFolderUrl && (
+                        <a
+                          href={eventQueue.drive.eventDriveFolderUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="px-3 py-1.5 rounded-lg bg-white hover:bg-gray-50 border border-[#223751]/20 text-[11px] font-semibold text-[#223751] inline-flex items-center gap-1"
+                        >
+                          <ExternalLink size={12} />
+                          <span>Folder Drive</span>
+                        </a>
+                      )}
+                      {eventQueue.drive.configured && (
+                        <button
+                          type="button"
+                          onClick={() => void handleSyncQueueDrive()}
+                          disabled={syncingQueueDrive}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        >
+                          <RefreshCw size={12} className={syncingQueueDrive ? 'animate-spin' : ''} />
+                          <span>{syncingQueueDrive ? 'Menyinkronkan…' : 'Sync Drive Sekarang'}</span>
+                        </button>
+                      )}
+                      <Link
+                        href="/portal/settings#gdrive"
+                        className="px-3 py-1.5 rounded-lg bg-[#84254F] hover:bg-[#6E1D41] text-white text-[11px] font-semibold inline-flex items-center gap-1"
+                      >
+                        <span>Pengaturan Drive</span>
+                        <ArrowUpRight size={12} />
+                      </Link>
+                    </div>
+                  </div>
+
+                  {queueDriveMsg && (
+                    <div
+                      className={`p-2.5 rounded-lg text-[11px] font-semibold border ${
+                        queueDriveMsg.ok
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                          : 'bg-rose-50 border-rose-200 text-rose-900'
+                      }`}
+                    >
+                      {queueDriveMsg.text}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -2037,6 +2211,7 @@ function OrganizerDashboardContent() {
                           <th className="py-2.5 px-4">ID</th>
                           <th className="py-2.5 px-4">{t("Type")}</th>
                           <th className="py-2.5 px-4">{t("Status")}</th>
+                          <th className="py-2.5 px-4">Google Drive</th>
                           <th className="py-2.5 px-4">{t("Attempts")}</th>
                           <th className="py-2.5 px-4">{t("Details / Error")}</th>
                         </tr>
@@ -2072,12 +2247,47 @@ function OrganizerDashboardContent() {
                                 </span>
                               )}
                             </td>
+                            <td className="py-2 px-4 text-[11px] font-sans">
+                              {item.driveSyncStatus === 'UPLOADED' && item.driveUrl ? (
+                                <a
+                                  href={item.driveUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 font-semibold hover:bg-emerald-100"
+                                >
+                                  <HardDrive size={11} />
+                                  <span>Drive HD</span>
+                                  <ExternalLink size={10} />
+                                </a>
+                              ) : item.driveSyncStatus === 'UPLOADING' ? (
+                                <span className="inline-flex items-center gap-1 text-blue-700 font-semibold">
+                                  <RefreshCw size={11} className="animate-spin" /> Mengunggah…
+                                </span>
+                              ) : item.driveSyncStatus === 'PENDING' ? (
+                                <span className="inline-flex items-center gap-1 text-amber-700 font-semibold">
+                                  <Clock size={11} /> Antre Drive
+                                </span>
+                              ) : item.driveSyncStatus === 'FAILED' ? (
+                                <span
+                                  className="inline-flex items-center gap-1 text-rose-700 font-semibold"
+                                  title={item.driveSyncError || 'Upload Drive gagal'}
+                                >
+                                  <AlertCircle size={11} /> Gagal Drive
+                                </span>
+                              ) : (
+                                <span className="text-gray-500 font-mono text-[10px]">
+                                  Lokal{item.originalSize ? ` (${(item.originalSize / (1024 * 1024)).toFixed(1)} MB)` : ''}
+                                </span>
+                              )}
+                            </td>
                             <td className="py-2 px-4 font-mono text-gray-600">
                               {item.aiRetries > 0 ? `${item.aiRetries}x` : '—'}
                             </td>
-                            <td className="py-2 px-4 text-xs font-mono text-gray-500 max-w-xs truncate" title={item.aiError || ''}>
+                            <td className="py-2 px-4 text-xs font-mono text-gray-500 max-w-xs truncate" title={item.driveSyncError || item.aiError || ''}>
                               {item.aiError ? (
                                 <span className="text-rose-600 font-sans">{item.aiError}</span>
+                              ) : item.driveSyncError ? (
+                                <span className="text-rose-600 font-sans">Drive: {item.driveSyncError}</span>
                               ) : item.aiStatus === 'DONE' ? (
                                 <span className="text-emerald-600 font-sans">{t("Ready for search")}</span>
                               ) : (
@@ -2141,7 +2351,7 @@ function OrganizerDashboardContent() {
                       href={`${API_BASE}/api/booth/leads/${selectedLeadsEventId}?format=csv`}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="px-4 py-2 bg-[#223751] hover:bg-[#1a2b40] text-white rounded text-xs font-mono uppercase tracking-wider flex items-center gap-2 transition-colors shadow-2xs"
+                      className="px-4 py-2 bg-[#223751] hover:bg-[#16223C] text-white rounded text-xs font-mono uppercase tracking-wider flex items-center gap-2 transition-colors shadow-2xs"
                       title={t("Ekspor data peserta ke CSV")}
                     >
                       <Download size={13} />
@@ -2278,9 +2488,9 @@ function OrganizerDashboardContent() {
       {showNewEventModal && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-xl border border-[#223751]/15 max-w-lg w-full p-6 shadow-2xl relative">
-            <button
+            <button type="button" aria-label={t('Close')}
               onClick={() => setShowNewEventModal(false)}
-              className="absolute top-4 right-4 text-gray-400 hover:text-gray-600"
+              className="cam-icon-button absolute top-4 right-4 text-gray-400 hover:text-gray-600"
             >
               <X size={20} />
             </button>
@@ -2445,9 +2655,9 @@ function OrganizerDashboardContent() {
       {showNewCollectionModal && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-xl border border-[#223751]/15 max-w-lg w-full p-6 shadow-2xl relative">
-            <button
+            <button type="button" aria-label={t('Close')}
               onClick={() => setShowNewCollectionModal(false)}
-              className="absolute top-4 right-4 text-gray-400 hover:text-gray-600"
+              className="cam-icon-button absolute top-4 right-4 text-gray-400 hover:text-gray-600"
             >
               <X size={20} />
             </button>
@@ -2517,12 +2727,12 @@ function OrganizerDashboardContent() {
       {invitingEvent && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-xl border border-[#223751]/15 max-w-2xl w-full p-6 shadow-2xl relative max-h-[90vh] overflow-y-auto">
-            <button
+            <button type="button" aria-label={t('Close')}
               onClick={() => {
                 setInvitingEvent(null);
                 setCreatedInviteLink(null);
               }}
-              className="absolute top-4 right-4 text-gray-400 hover:text-gray-600"
+              className="cam-icon-button absolute top-4 right-4 text-gray-400 hover:text-gray-600"
             >
               <X size={20} />
             </button>
@@ -2707,10 +2917,10 @@ function OrganizerDashboardContent() {
                           {mem.role}
                         </span>
                         {mem.user.id !== invitingEvent.organizerId && (
-                          <button
+                          <button aria-label={t("Remove member")}
                             type="button"
                             onClick={() => handleRemoveMember(mem.user.id)}
-                            className="p-1 text-gray-400 hover:text-rose-600 transition-colors"
+                            className="cam-icon-button p-1 text-gray-400 hover:text-rose-600 transition-colors"
                             title={t("Remove member")}
                           >
                             <UserMinus size={13} />
@@ -2759,7 +2969,7 @@ function OrganizerDashboardContent() {
               <button
                 type="button"
                 onClick={() => setTemplateEvent(null)}
-                className="p-1.5 text-gray-400 hover:text-gray-700 rounded-lg hover:bg-gray-100 transition-colors"
+                className="cam-icon-button p-1.5 text-gray-400 hover:text-gray-700 rounded-lg hover:bg-gray-100 transition-colors"
                 aria-label={t("Close")}
               >
                 <X size={18} />
@@ -2803,6 +3013,7 @@ function OrganizerDashboardContent() {
                       onChange={(e) => setTemplateForm({ ...templateForm, layout: e.target.value })}
                       className="w-full px-3 py-2 bg-gray-50 border border-gray-200 rounded-lg text-xs font-mono text-[#223751] focus:outline-none focus:border-[#5076AE]"
                     >
+                      <option value="a5-collage">A5 Poster Collage (5 Foto · Printer Biasa)</option>
                       <option value="4-cut">4-Cut Classic Strip (4 Takes)</option>
                       <option value="2-cut">2-Cut Duo Strip (2 Takes)</option>
                       <option value="polaroid">Polaroid Postcard (1 Take)</option>
@@ -3007,7 +3218,7 @@ function OrganizerDashboardContent() {
                   setClaimsEvent(null);
                   setGeneratedClaimResult(null);
                 }}
-                className="p-1.5 text-gray-400 hover:text-gray-700 rounded-lg hover:bg-gray-100 transition-colors"
+                className="cam-icon-button p-1.5 text-gray-400 hover:text-gray-700 rounded-lg hover:bg-gray-100 transition-colors"
                 aria-label={t("Close")}
               >
                 <X size={18} />
@@ -3235,9 +3446,9 @@ function OrganizerDashboardContent() {
                     <span className="hidden sm:inline">{t("Export CSV")}</span>
                   </a>
                 )}
-                <button
+                <button type="button" aria-label={t('Close')}
                   onClick={() => setAnalyticsEvent(null)}
-                  className="p-1 hover:bg-gray-100 rounded-lg text-gray-400 hover:text-gray-600 transition-colors"
+                  className="cam-icon-button p-1 hover:bg-gray-100 rounded-lg text-gray-400 hover:text-gray-600 transition-colors"
                 >
                   <X size={18} />
                 </button>
@@ -3410,9 +3621,9 @@ function OrganizerDashboardContent() {
       {editingEvent && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-white rounded-xl border border-[#223751]/15 max-w-lg w-full p-6 shadow-2xl relative my-8">
-            <button
+            <button type="button" aria-label={t('Close')}
               onClick={() => setEditingEvent(null)}
-              className="absolute top-4 right-4 text-gray-400 hover:text-gray-600"
+              className="cam-icon-button absolute top-4 right-4 text-gray-400 hover:text-gray-600"
             >
               <X size={20} />
             </button>
@@ -3549,16 +3760,16 @@ function OrganizerDashboardContent() {
       {managingMediaEvent && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-white rounded-2xl max-w-4xl w-full p-6 shadow-2xl relative my-8 max-h-[90vh] flex flex-col text-[#223751]">
-            <button
+            <button type="button" aria-label={t('Close')}
               onClick={() => setManagingMediaEvent(null)}
-              className="absolute top-4 right-4 text-gray-400 hover:text-gray-600"
+              className="cam-icon-button absolute top-4 right-4 text-gray-400 hover:text-gray-600"
             >
               <X size={20} />
             </button>
 
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-gray-100">
               <div className="flex items-center gap-2">
-                <div className="w-9 h-9 rounded-xl bg-[#FFCF36]/20 flex items-center justify-center text-[#223751]">
+                <div className="w-9 h-9 rounded-xl bg-[#FFD100]/20 flex items-center justify-center text-[#223751]">
                   <ImageIcon size={20} />
                 </div>
                 <div>
@@ -3581,10 +3792,10 @@ function OrganizerDashboardContent() {
                   <span>{t("Upload Foto Baru")}</span>
                 </button>
 
-                <button
+                <button type="button" aria-label="Muat Ulang"
                   onClick={() => openManageMediaModal(managingMediaEvent)}
                   disabled={loadingEventMedia}
-                  className="p-1.5 border border-gray-200 hover:bg-gray-100 rounded-lg text-gray-600 transition-colors"
+                  className="cam-icon-button p-1.5 border border-gray-200 hover:bg-gray-100 rounded-lg text-gray-600 transition-colors"
                   title="Muat Ulang"
                 >
                   <RefreshCw size={14} className={loadingEventMedia ? 'animate-spin' : ''} />
@@ -3599,7 +3810,7 @@ function OrganizerDashboardContent() {
                 }`}
               >
                 <span>{eventMediaMessage.text}</span>
-                <button onClick={() => setEventMediaMessage(null)} className="text-gray-400 hover:text-gray-600">
+                <button type="button" aria-label={t('Close')} onClick={() => setEventMediaMessage(null)} className="cam-icon-button text-gray-400 hover:text-gray-600">
                   <X size={12} />
                 </button>
               </div>
@@ -3652,7 +3863,7 @@ function OrganizerDashboardContent() {
                           />
 
                           {isCover && (
-                            <div className="absolute top-2 left-2 px-2 py-0.5 bg-[#FFCF36] text-[#223751] font-bold text-[10px] font-mono rounded shadow-xs flex items-center gap-1">
+                            <div className="absolute top-2 left-2 px-2 py-0.5 bg-[#FFD100] text-[#223751] font-bold text-[10px] font-mono rounded shadow-xs flex items-center gap-1">
                               <Sparkles size={11} />
                               <span>COVER</span>
                             </div>
@@ -3669,7 +3880,7 @@ function OrganizerDashboardContent() {
                             <button
                               onClick={() => handleSetCoverPhoto(media.previewUrl || (media as any).url, media.id)}
                               disabled={settingCoverMediaId === media.id}
-                              className="px-2 py-1 bg-gray-100 hover:bg-[#FFCF36] hover:text-[#223751] rounded text-[10px] text-gray-700 transition-colors flex-1 text-center truncate"
+                              className="px-2 py-1 bg-gray-100 hover:bg-[#FFD100] hover:text-[#223751] rounded text-[10px] text-gray-700 transition-colors flex-1 text-center truncate"
                               title="Jadikan sebagai cover utama acara ini"
                             >
                               {settingCoverMediaId === media.id ? 'Mengatur…' : 'Set Cover'}
@@ -3680,10 +3891,10 @@ function OrganizerDashboardContent() {
                             </span>
                           )}
 
-                          <button
+                          <button type="button" aria-label="Hapus foto permanen"
                             onClick={() => handleDeleteMedia(media.id)}
                             disabled={deletingMediaId === media.id}
-                            className="p-1 hover:bg-rose-50 text-gray-400 hover:text-rose-600 rounded transition-colors"
+                            className="cam-icon-button p-1 hover:bg-rose-50 text-gray-400 hover:text-rose-600 rounded transition-colors"
                             title="Hapus foto permanen"
                           >
                             <Trash2 size={13} />
@@ -3716,9 +3927,9 @@ function OrganizerDashboardContent() {
       {selectedSessionPreview && (
         <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-white rounded-2xl max-w-4xl w-full p-6 shadow-2xl relative my-8 max-h-[92vh] flex flex-col text-[#223751]">
-            <button
+            <button type="button" aria-label={t('Close')}
               onClick={() => setSelectedSessionPreview(null)}
-              className="absolute top-4 right-4 text-gray-400 hover:text-gray-600 z-10"
+              className="cam-icon-button absolute top-4 right-4 text-gray-400 hover:text-gray-600 z-10"
             >
               <X size={20} />
             </button>
@@ -3836,7 +4047,7 @@ function OrganizerDashboardContent() {
                         </div>
                         <a
                           href={getAuthedMediaUrl(`/api/booth/session/${selectedSessionPreview.sessionId}/download-all`)}
-                          className="px-3 py-1.5 bg-[#FFCF36] hover:bg-[#f5c225] text-[#223751] font-bold rounded text-xs flex items-center gap-1.5 transition-colors shrink-0"
+                          className="px-3 py-1.5 bg-[#FFD100] hover:bg-[#f5c225] text-[#223751] font-bold rounded text-xs flex items-center gap-1.5 transition-colors shrink-0"
                         >
                           <Download size={13} />
                           <span>Unduh ZIP</span>
@@ -3845,7 +4056,7 @@ function OrganizerDashboardContent() {
 
                       {/* 1. Master Output Files (Framed) */}
                       <div className="space-y-1.5">
-                        <span className="text-[10px] font-bold text-[#FFCF36] uppercase tracking-wider block">
+                        <span className="text-[10px] font-bold text-[#FFD100] uppercase tracking-wider block">
                           Master Berkas Akhir (Framed)
                         </span>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -3859,7 +4070,7 @@ function OrganizerDashboardContent() {
                               href={getAuthedMediaUrl(`/api/booth/session/${selectedSessionPreview.sessionId}/file/final/strip.png`)}
                               target="_blank"
                               download
-                              className="p-1.5 bg-[#223751] hover:bg-[#304b70] text-[#FFCF36] rounded"
+                              className="p-1.5 bg-[#223751] hover:bg-[#304b70] text-[#FFD100] rounded"
                               title="Download strip.png"
                             >
                               <Download size={12} />
@@ -3896,7 +4107,7 @@ function OrganizerDashboardContent() {
                                 href={getAuthedMediaUrl(`/api/booth/session/${selectedSessionPreview.sessionId}/file/final/${selectedSessionPreview.files.finalWebm}`)}
                                 target="_blank"
                                 download
-                                className="p-1.5 bg-[#223751] hover:bg-[#304b70] text-[#FFCF36] rounded"
+                                className="p-1.5 bg-[#223751] hover:bg-[#304b70] text-[#FFD100] rounded"
                                 title="Download Video Filtered"
                               >
                                 <Download size={12} />
@@ -3934,7 +4145,7 @@ function OrganizerDashboardContent() {
                                 href={getAuthedMediaUrl(`/api/booth/session/${selectedSessionPreview.sessionId}/file/final/${selectedSessionPreview.files.finalGif}`)}
                                 target="_blank"
                                 download
-                                className="p-1.5 bg-[#223751] hover:bg-[#304b70] text-[#FFCF36] rounded"
+                                className="p-1.5 bg-[#223751] hover:bg-[#304b70] text-[#FFD100] rounded"
                                 title="Download GIF"
                               >
                                 <Download size={12} />
@@ -3947,7 +4158,7 @@ function OrganizerDashboardContent() {
                       {/* 2. Raw Takes (Stills) */}
                       {selectedSessionPreview.files?.rawStills && selectedSessionPreview.files.rawStills.length > 0 && (
                         <div className="space-y-1.5">
-                          <span className="text-[10px] font-bold text-[#FFCF36] uppercase tracking-wider block">
+                          <span className="text-[10px] font-bold text-[#FFD100] uppercase tracking-wider block">
                             Foto Satuan Mentah (Raw Takes)
                           </span>
                           <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
@@ -3958,7 +4169,7 @@ function OrganizerDashboardContent() {
                                   <img src={stillUrl} alt={still} className="w-full aspect-[4/3] object-cover rounded mb-1 bg-black" />
                                   <div className="w-full flex items-center justify-between text-[9px]">
                                     <span className="truncate text-gray-300 max-w-[50px]">{still}</span>
-                                    <a href={stillUrl} download target="_blank" className="text-[#FFCF36] hover:underline p-0.5">
+                                    <a href={stillUrl} download target="_blank" className="text-[#FFD100] hover:underline p-0.5">
                                       <Download size={10} />
                                     </a>
                                   </div>
@@ -3972,7 +4183,7 @@ function OrganizerDashboardContent() {
                       {/* 3. Raw Videos (Clips) */}
                       {selectedSessionPreview.files?.rawVideos && selectedSessionPreview.files.rawVideos.length > 0 && (
                         <div className="space-y-1.5">
-                          <span className="text-[10px] font-bold text-[#FFCF36] uppercase tracking-wider block">
+                          <span className="text-[10px] font-bold text-[#FFD100] uppercase tracking-wider block">
                             Klip Video Satuan Mentah (Live Takes)
                           </span>
                           <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
@@ -3983,7 +4194,7 @@ function OrganizerDashboardContent() {
                                   <video src={vidUrl} controls playsInline className="w-full aspect-[4/3] object-cover rounded mb-1 bg-black" />
                                   <div className="w-full flex items-center justify-between text-[9px]">
                                     <span className="truncate text-gray-300 max-w-[50px]">{vid}</span>
-                                    <a href={vidUrl} download target="_blank" className="text-[#FFCF36] hover:underline p-0.5">
+                                    <a href={vidUrl} download target="_blank" className="text-[#FFD100] hover:underline p-0.5">
                                       <Download size={10} />
                                     </a>
                                   </div>
@@ -4134,7 +4345,7 @@ function OrganizerDashboardContent() {
                       href={selectedSessionPreview.claimUrl || `/c/${selectedSessionPreview.sessionId}`}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="px-4 py-2 bg-[#FFCF36] hover:bg-[#f5c225] text-[#223751] font-bold rounded-lg text-xs font-mono flex items-center gap-1.5 transition-colors shadow-xs"
+                      className="px-4 py-2 bg-[#FFD100] hover:bg-[#f5c225] text-[#223751] font-bold rounded-lg text-xs font-mono flex items-center gap-1.5 transition-colors shadow-xs"
                     >
                       <QrCode size={14} />
                       <span>Buka Vault QR Peserta</span>
@@ -4143,7 +4354,7 @@ function OrganizerDashboardContent() {
 
                     <a
                       href={`${API_BASE}/api/booth/session/${selectedSessionPreview.sessionId}/download-all`}
-                      className="px-3.5 py-2 bg-[#223751] hover:bg-[#304b70] text-[#FFCF36] font-bold rounded-lg text-xs font-mono flex items-center gap-1.5 transition-colors shadow-xs"
+                      className="px-3.5 py-2 bg-[#223751] hover:bg-[#304b70] text-[#FFD100] font-bold rounded-lg text-xs font-mono flex items-center gap-1.5 transition-colors shadow-xs"
                       title="Unduh semua file dalam 1 arsip ZIP"
                     >
                       <FolderArchive size={14} />

@@ -1,6 +1,7 @@
 'use client';
 
-import React from 'react';
+import React, { useRef } from 'react';
+import { useDialogFocus } from './useDialogFocus';
 import { AlertCircle, ArrowLeft, Trash2 } from 'lucide-react';
 import { useLanguage } from './LanguageProvider';
 
@@ -16,11 +17,14 @@ export default function BoothCancelDialog({
   onConfirmCancel,
 }: BoothCancelDialogProps) {
   const { t } = useLanguage();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(isOpen, dialogRef, onKeepShooting);
 
   if (!isOpen) return null;
 
   return (
     <div
+      ref={dialogRef}
       className="fixed inset-0 z-[100] flex items-center justify-center bg-[#223751]/80 backdrop-blur-sm p-4 animate-in fade-in duration-150"
       role="alertdialog"
       aria-modal="true"

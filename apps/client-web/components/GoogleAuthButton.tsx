@@ -2,8 +2,8 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { useLanguage } from './LanguageProvider';
-import { loginWithGoogle, AuthResponse } from '../lib/api';
-import { Loader2 } from 'lucide-react';
+import { API_BASE, loginWithGoogle, AuthResponse } from '../lib/api';
+import { ButtonLoader } from './StudioLoader';
 
 interface GoogleAuthButtonProps {
   onSuccess: (auth: AuthResponse) => void;
@@ -30,9 +30,25 @@ export default function GoogleAuthButton({
   const googleBtnContainerRef = useRef<HTMLDivElement>(null);
   const tokenClientRef = useRef<any>(null);
 
-  const clientId =
-    process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID ||
-    '922993970082-r10o6drjjklpv81rmn85nueioaresa0r.apps.googleusercontent.com';
+  const [clientId, setClientId] = useState<string>(
+    (process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || '').trim()
+  );
+
+  // Sync runtime Google Client ID from unified backend so updating apps/api/.env works without frontend rebuild
+  useEffect(() => {
+    let active = true;
+    fetch(`${API_BASE}/api/auth/google-config`, { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { clientId?: string | null } | null) => {
+        if (active && data?.clientId && data.clientId.trim()) {
+          setClientId(data.clientId.trim());
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Load Google Identity Services script
   useEffect(() => {
@@ -63,7 +79,7 @@ export default function GoogleAuthButton({
 
   // Initialize GIS and OAuth2 Token Client
   useEffect(() => {
-    if (!scriptLoaded || !window.google?.accounts) return;
+    if (!scriptLoaded || !clientId || !window.google?.accounts) return;
 
     try {
       // 1. Initialize GIS credential callback (ID Token)
@@ -155,12 +171,12 @@ export default function GoogleAuthButton({
         type="button"
         onClick={handleButtonClick}
         disabled={loading}
-        className="w-full flex items-center justify-center gap-2.5 px-4 py-2.5 bg-paper-pure hover:bg-paper border border-divider hover:border-ink/40 text-ink rounded-xs text-xs font-bold transition-all shadow-photo hover:shadow-photo-hover disabled:opacity-60 cursor-pointer"
+        className="w-full h-12 flex items-center justify-center gap-3 px-4 bg-white hover:bg-[#FAF7F0] border border-[#2B2B2B]/15 hover:border-[#425D9A]/40 text-[#1E2D4D] rounded-xl text-sm font-semibold transition-all shadow-xs hover:shadow-sm disabled:opacity-60 cursor-pointer"
       >
         {loading ? (
-          <Loader2 className="w-4 h-4 animate-spin text-ink-muted" />
+          <ButtonLoader className="text-[#1E2D4D]" />
         ) : (
-          <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
+          <svg className="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24">
             <path
               fill="#4285F4"
               d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"

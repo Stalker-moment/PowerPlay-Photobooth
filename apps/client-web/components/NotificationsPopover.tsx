@@ -146,7 +146,7 @@ export default function NotificationsPopover({ userId }: NotificationsPopoverPro
       <button
         type="button"
         onClick={() => setOpen(!open)}
-        className="relative p-2 rounded-full text-[#223751]/80 hover:text-[#223751] hover:bg-[#F3F7FC] transition-colors"
+        className="cam-icon-button relative p-2 rounded-full text-[#223751]/80 hover:text-[#223751] hover:bg-[#F3F7FC] transition-colors"
         title={t('Notifications')}
         aria-label={t('Notifications')}
       >
@@ -182,14 +182,14 @@ export default function NotificationsPopover({ userId }: NotificationsPopoverPro
                   <span>{t('Mark read')}</span>
                 </button>
               )}
-              <button
+              <button type="button" aria-label={t('Notification Settings')}
                 onClick={() => {
                   setShowSettings(!showSettings);
                   if (!showSettings) loadPreferences();
                 }}
-                className={`p-1.5 rounded-lg text-gray-500 hover:text-[#223751] hover:bg-white/80 transition-colors ${
+                className={"cam-icon-button " + (`p-1.5 rounded-lg text-gray-500 hover:text-[#223751] hover:bg-white/80 transition-colors ${
                   showSettings ? 'bg-white text-[#5076AE]' : ''
-                }`}
+                }`)}
                 title={t('Notification Settings')}
               >
                 <Settings size={14} />

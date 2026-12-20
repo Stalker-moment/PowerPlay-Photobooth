@@ -3,10 +3,10 @@ import path from 'path';
 import { spawn } from 'child_process';
 import sharp from 'sharp';
 sharp.cache(false); // Prevents Windows file descriptor lock
-import { ORIGINALS_DIR, PREVIEWS_DIR, THUMBNAILS_DIR, CHUNKS_DIR, EXPORTS_DIR, BACKUPS_DIR, EVENTS_STORAGE_DIR } from '../config.js';
+import { ORIGINALS_DIR, PREVIEWS_DIR, THUMBNAILS_DIR, FACE_CROPS_DIR, CHUNKS_DIR, EXPORTS_DIR, BACKUPS_DIR, EVENTS_STORAGE_DIR } from '../config.js';
 
 export function ensureStorageDirs() {
-  for (const dir of [ORIGINALS_DIR, PREVIEWS_DIR, THUMBNAILS_DIR, CHUNKS_DIR, EXPORTS_DIR, BACKUPS_DIR, EVENTS_STORAGE_DIR]) {
+  for (const dir of [ORIGINALS_DIR, PREVIEWS_DIR, THUMBNAILS_DIR, FACE_CROPS_DIR, CHUNKS_DIR, EXPORTS_DIR, BACKUPS_DIR, EVENTS_STORAGE_DIR]) {
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
     }
@@ -82,7 +82,7 @@ export async function processVideoMedia(originalFilePath: string, originalFilena
       '-vcodec', 'libwebp',
       '-y',
       thumbnailPath,
-    ]);
+    ], { windowsHide: true });
 
     ffmpeg.on('close', (code) => {
       if (code === 0 && fs.existsSync(thumbnailPath)) {
@@ -97,7 +97,7 @@ export async function processVideoMedia(originalFilePath: string, originalFilena
           '-vcodec', 'libwebp',
           '-y',
           thumbnailPath,
-        ]);
+        ], { windowsHide: true });
         fallbackFfmpeg.on('close', (fCode) => {
           if (fCode === 0 && fs.existsSync(thumbnailPath)) {
             resolve();

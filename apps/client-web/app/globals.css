@@ -199,19 +199,19 @@ body {
 }
 :where(a, button, input, select):focus-visible { outline: 2px solid #5076ae; outline-offset: 5px; }
 .studio-home { background: var(--studio-bg); color: var(--studio-ink); }
-.studio-container, .studio-nav-inner { width: min(1280px, calc(100% - 96px)); margin-inline: auto; }
-.studio-nav { position: fixed; inset: 0 0 auto; z-index: 40; background: #f3f7fcf5; border-bottom: 1px solid var(--studio-line); }
-.studio-nav-inner { height: 88px; display: flex; align-items: center; justify-content: space-between; gap: 32px; }
-.nav-wordmark, .footer-wordmark { display: inline-flex; flex-direction: column; align-items: center; color: #42689e; font-size: 33px; font-weight: 800; letter-spacing: -2px; line-height: .9; }
+.studio-container, .studio-nav-inner { width: min(1280px, calc(100% - 48px)); margin-inline: auto; }
+.studio-nav { position: sticky; top: 0; left: 0; right: 0; z-index: 40; background: rgba(255, 255, 255, 0.92); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border-bottom: 1px solid rgba(43, 43, 43, 0.08); }
+.studio-nav-inner { min-height: 68px; padding-block: 10px; display: flex; align-items: center; justify-content: space-between; gap: 20px; }
+.nav-wordmark, .footer-wordmark { display: inline-flex; flex-direction: column; align-items: center; color: #425D9A; font-size: 33px; font-weight: 800; letter-spacing: -2px; line-height: .9; }
 .nav-wordmark span, .footer-wordmark span { font-size: 8px; font-weight: 600; letter-spacing: .3em; margin-top: 7px; padding-left: 5px; }
-.desktop-nav { display: flex; gap: 32px; margin-left: auto; margin-right: 40px; font-size: 13px; }
+.desktop-nav { display: flex; gap: 28px; margin-left: auto; margin-right: 32px; font-size: 13px; }
 .desktop-nav a { color: var(--studio-muted); padding-block: 8px; }
-.desktop-nav a[aria-current], .desktop-nav a:hover { color: #365f98; }
-.nav-actions { display: flex; align-items: center; gap: 25px; font-size: 12px; }
-.nav-booth { display: inline-flex; align-items: center; gap: 17px; border: 1px solid #5076ae; color: #fff; background: #5076ae; border-radius: 30px; padding: 13px 20px; transition: background .2s; }
-.nav-booth:hover { background: #3d6298; }
+.desktop-nav a[aria-current], .desktop-nav a:hover { color: #425D9A; }
+.nav-actions { display: flex; align-items: center; gap: 10px; font-size: 12px; }
+.nav-booth { display: inline-flex; align-items: center; gap: 8px; border: 1px solid #D12730; color: #fff; background: #D12730; border-radius: 12px; padding: 9px 16px; transition: background .2s, transform .2s, box-shadow .2s; }
+.nav-booth:hover { background: #B81F28; }
 .nav-menu { display: none; }
-.studio-hero { padding-top: 151px; }
+.studio-hero { padding-top: 36px; }
 .hero-heading { display: grid; grid-template-columns: 1.05fr 1fr; align-items: center; gap: 34px; padding-bottom: 47px; }
 .studio-kicker { color: #5076ae; font-size: 10px; letter-spacing: .15em; font-weight: 600; line-height: 1.6; text-transform: uppercase; }
 .hero-copy h1 { font-size: clamp(45px, 4.9vw, 69px); line-height: 1.06; font-weight: 600; letter-spacing: -.06em; margin-top: 22px; }
@@ -282,16 +282,16 @@ body {
   .booth-visual-note { bottom: 25px; font-size: 15px; }
 }
 @media (max-width: 700px) {
-  .studio-container, .studio-nav-inner { width: calc(100% - 40px); }
-  .studio-nav-inner { height: 74px; gap: 12px; }
+  .studio-container, .studio-nav-inner { width: calc(100% - 32px); }
+  .studio-nav-inner { min-height: 62px; gap: 10px; }
   .nav-wordmark { font-size: 29px; }
-  .nav-actions { gap: 15px; }
+  .nav-actions { gap: 8px; }
   .desktop-nav, .nav-signin { display: none; }
-  .nav-booth { font-size: 10px; padding: 11px 15px; gap: 13px; }
-  .nav-menu { display: block; color: #5076ae; }
-  .mobile-nav { position: fixed; inset: 74px 0 0; background: #f3f7fc; padding: 30px 24px; }
-  .mobile-nav > a, .mobile-nav > button { display: flex; justify-content: space-between; width: 100%; text-align: left; font-size: 24px; padding-block: 25px; border-bottom: 1px solid var(--studio-line); }
-  .studio-hero { padding-top: 115px; }
+  .nav-booth { font-size: 12px; padding: 8px 12px; gap: 6px; }
+  .nav-menu { display: block; color: #425D9A; }
+  .mobile-nav { position: fixed; inset: 64px 0 0; background: #FAF7F0; padding: 24px 20px; }
+  .mobile-nav > a, .mobile-nav > button { display: flex; justify-content: space-between; width: 100%; text-align: left; font-size: 20px; padding-block: 20px; border-bottom: 1px solid var(--studio-line); }
+  .studio-hero { padding-top: 24px; }
   .hero-heading { grid-template-columns: 1fr; gap: 25px; padding-bottom: 32px; }
   .hero-copy h1 { font-size: clamp(43px, 10.6vw, 65px); margin-top: 18px; }
   .studio-kicker { font-size: 9px; }
@@ -443,27 +443,23 @@ body {
 }
 
 /* Shared page rhythm for the expanded CAM. platform. */
-.cam-page { min-height: 100vh; background: #f3f7fc; color: #223751; padding-top: 88px; padding-bottom: 80px; }
-.cam-page h1 { font-size: clamp(38px, 4.8vw, 66px); font-weight: 500; line-height: 1.08; letter-spacing: -.06em; }
-.cam-existing-page .font-serif { font-family: inherit; font-weight: 500; letter-spacing: -.035em; }
-.cam-existing-page .font-mono { font-family: inherit; }
+.cam-page { min-height: 100vh; background: #FAF7F0; color: #2B2B2B; padding-bottom: 64px; }
 .cam-existing-page > section:first-of-type { background: transparent; }
-.cam-existing-page button, .cam-existing-page input, .cam-existing-page select, .cam-existing-page textarea { border-radius: 9px; }
-.cam-existing-page h1 + p { max-width: 670px; }
-.cam-auth-page > main { padding-top: 135px; padding-bottom: 65px; }
-.cam-auth-page > main > div { border-radius: 18px; box-shadow: 0 15px 65px #22375108; }
-.cam-auth-page input { border-radius: 8px; padding-block: 12px; }
-.cam-auth-page h1 { font-weight: 500; letter-spacing: -.05em; font-size: 32px; }
-.cam-auth-page .btn-vermilion { border-radius: 30px; padding-block: 13px; }
-.cam-account-menu { position: relative; font-size: 11px; }
-.cam-account-menu summary { display: flex; align-items: center; gap: 7px; cursor: pointer; list-style: none; }
+.cam-auth-page > main { padding-top: 40px; padding-bottom: 65px; }
+.cam-auth-page > main > div { border-radius: 18px; box-shadow: 0 15px 65px rgba(30, 45, 77, 0.06); }
+.cam-auth-page input { border-radius: 10px; padding-block: 12px; }
+.cam-auth-page h1 { font-weight: 700; letter-spacing: -.03em; font-size: 32px; }
+.cam-auth-page .btn-vermilion { border-radius: 12px; padding-block: 13px; }
+.cam-account-menu { position: relative; font-size: 12.5px; }
+.cam-account-menu summary { display: inline-flex; align-items: center; gap: 8px; padding: 4px 10px 4px 4px; border-radius: 999px; border: 1px solid rgba(43, 43, 43, 0.12); background: #FFFFFF; cursor: pointer; list-style: none; transition: border-color .15s, box-shadow .15s; }
+.cam-account-menu summary:hover { border-color: rgba(66, 93, 154, 0.35); box-shadow: 0 2px 8px rgba(30, 45, 77, 0.08); }
 .cam-account-menu summary::-webkit-details-marker { display: none; }
-.cam-avatar { width: 27px; height: 27px; display: grid; place-items: center; border-radius: 50%; background: #e1eaf6; color: #5076ae; }
-.cam-account-menu > div { position: absolute; right: 0; top: 40px; width: 220px; padding: 10px; border: 1px solid #d7e2f0; border-radius: 12px; background: #fff; box-shadow: 0 14px 40px #22375112; }
-.cam-account-menu > div > a, .cam-account-menu > div > button { display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%; padding: 12px 9px; text-align: left; border-radius: 6px; }
-.cam-account-menu > div > a:hover, .cam-account-menu > div > button:hover { background: #edf3fb; }
+.cam-avatar { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; background: #425D9A; color: #FFFFFF; font-size: 12px; font-weight: 700; }
+.cam-account-menu > div { position: absolute; right: 0; top: calc(100% + 8px); z-index: 60; width: 232px; padding: 8px; border: 1px solid rgba(43, 43, 43, 0.10); border-radius: 16px; background: #FFFFFF; box-shadow: 0 18px 42px -12px rgba(24, 34, 52, 0.18), 0 2px 6px rgba(24, 34, 52, 0.06); }
+.cam-account-menu > div > a, .cam-account-menu > div > button { display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%; padding: 9px 12px; text-align: left; border-radius: 10px; font-size: 13px; font-weight: 500; color: #2B2B2B; transition: background .14s; }
+.cam-account-menu > div > a:hover, .cam-account-menu > div > button:hover { background: #FAF7F0; }
 .cam-account-menu p { padding: 8px; color: #a14848; line-height: 1.6; }
-.cam-account-role { display: block; font-size: 9px; color: #61758d; padding: 7px 9px; border-bottom: 1px solid #e0e8f3; }
+.cam-account-role { display: block; font-size: 10px; color: #5C6573; padding: 6px 12px; border-bottom: 1px solid rgba(43, 43, 43, 0.08); }
 .directory-heading { padding: 65px 0 45px; border-bottom: 1px solid #d7e2f0; }
 .directory-heading h1 { margin-top: 21px; max-width: 800px; }
 .directory-heading > p { margin-top: 23px; color: #61758d; line-height: 1.9; max-width: 610px; font-size: 14px; }
@@ -550,15 +546,14 @@ body {
 @media (max-width: 1200px) { .desktop-nav { gap: 18px; margin-right: 15px; font-size: 11px; } .nav-actions { gap: 14px; } .studio-nav-inner { gap: 20px; } }
 @media (max-width: 1050px) { .desktop-nav { display: none; } .nav-menu { display: block; } .nav-actions { margin-left: auto; } .mobile-nav { position: fixed; inset: 88px 0 0; background: #f3f7fc; overflow-y: auto; padding: 25px 32px 60px; } .mobile-nav > a, .mobile-nav > button { display: flex; align-items: center; justify-content: space-between; width: 100%; text-align: left; font-size: 25px; padding: 20px 0; border-bottom: 1px solid #d7e2f0; } .booth-studio-layout { gap: 30px; } .directory-grid { grid-template-columns: repeat(2,minmax(0,1fr)); } }
 @media (max-width: 700px) {
-  .cam-page { padding-top: 74px; padding-bottom: 50px; }
+  .cam-page { padding-top: 0; padding-bottom: 48px; }
   .cam-account-menu summary > span:not(.cam-avatar), .cam-account-menu summary > svg { display: none; }
-  .cam-avatar { width: 25px; height: 25px; }
-  .nav-actions { gap: 9px; }
-  .cam-account-menu > div { right: -80px; }
-  .mobile-nav { top: 74px; padding-inline: 23px; }
-  .cam-existing-page .max-w-7xl { padding-inline: 20px; }
-  .cam-existing-page .py-14 { padding-block: 40px; }
-  .cam-auth-page > main { padding-top: 108px; }
+  .cam-avatar { width: 26px; height: 26px; }
+  .nav-actions { gap: 8px; }
+  .cam-account-menu > div { right: 0; }
+  .mobile-nav { top: 64px; padding-inline: 20px; }
+  .cam-existing-page .py-14 { padding-block: 36px; }
+  .cam-auth-page > main { padding-top: 32px; }
   .directory-heading { padding: 42px 0 28px; }
   .directory-heading > p { font-size: 13px; }
   .directory-toolbar { font-size: 10px; align-items: start; gap: 25px; line-height: 1.7; }
@@ -586,11 +581,10 @@ body {
 .cam-inline-notice { margin-block: 24px; padding: 16px 20px; background: #e7effa; border: 1px solid #baccdf; border-radius: 10px; display: flex; align-items: center; justify-content: space-between; gap: 20px; font-size: 12px; line-height: 1.8; }
 .kiosk-roadmap summary { font-size: 22px; letter-spacing: -.04em; cursor: pointer; padding-bottom: 0; }
 .kiosk-roadmap[open] summary { padding-bottom: 32px; }
-.booth-export-link { display: block; color: #5076ae; font-size: 10px; text-align: center; text-decoration: underline; text-underline-offset: 3px; margin: -8px 0 18px; }
-.cam-existing-page .max-w-7xl { max-width: 1280px; width: calc(100% - 96px); padding-inline: 0; }
-.cam-gallery-page > main { max-width: 1376px; padding-top: 140px; }
-.cam-gallery-page .headline-section { text-transform: none; font-weight: 500; font-size: clamp(38px, 4.5vw, 60px); letter-spacing: -.055em; }
-@media (max-width:700px) { .cam-existing-page .max-w-7xl { width: calc(100% - 40px); padding-inline: 0; } .cam-gallery-page > main { padding-top: 112px; padding-inline: 20px; } }
+.booth-export-link { display: block; color: #425D9A; font-size: 11px; text-align: center; text-decoration: underline; text-underline-offset: 3px; margin: -8px 0 18px; }
+.cam-gallery-page > main { max-width: 1280px; padding-top: 36px; }
+.cam-gallery-page .headline-section { text-transform: none; font-weight: 800; font-size: clamp(32px, 4vw, 52px); letter-spacing: -.04em; }
+@media (max-width:700px) { .cam-gallery-page > main { padding-top: 24px; padding-inline: 16px; } }
 .booth-mobile-preview-link { display: none; }
 #frame-preview { scroll-margin-top: 112px; }
 @media(max-width:700px) { .booth-mobile-preview-link { display: inline-flex; align-items: center; gap: 10px; font-size: 11px; color: #5076ae; margin: -5px 0 25px; padding-bottom: 6px; border-bottom: 1px solid #baccdf; } }

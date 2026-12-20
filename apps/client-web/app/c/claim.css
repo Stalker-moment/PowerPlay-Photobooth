@@ -1,0 +1,39 @@
+/* PowerPlay 3.0 Claim Portal Helpers — harmonized with PowerPlay_web */
+.pp-claim {
+  background: var(--pp-paper, #fff3d1);
+  color: var(--pp-ink, #17352f);
+  font-family: var(--font-sans, Space, system-ui, sans-serif);
+}
+
+.pp-claim .claim-media-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  width: 100%;
+  background: #f4e6be;
+  border: 1px solid #d4bc84;
+  padding: 5px;
+  gap: 5px;
+  border-radius: 10px;
+}
+
+.pp-claim .claim-media-tabs button {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 10px 10px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.pp-claim .claim-media-tabs button svg {
+  flex-shrink: 0;
+  color: currentColor;
+}
+
+@media (max-width: 640px) {
+  .pp-claim .claim-media-tabs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

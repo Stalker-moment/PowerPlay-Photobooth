@@ -1,7 +1,7 @@
 'use client';
 import { RefObject, useEffect } from 'react';
 
-export function useDialogFocus(open: boolean, ref: RefObject<HTMLDivElement | null>, onClose: () => void) {
+export function useDialogFocus(open: boolean, ref: RefObject<HTMLElement | null>, onClose: () => void) {
   useEffect(() => {
     if (!open) return;
     const previous = document.activeElement as HTMLElement | null;

@@ -31,12 +31,16 @@ import {
   Loader2,
   ShieldCheck,
   X,
+  ExternalLink,
+  HardDrive,
 } from 'lucide-react';
 import Navbar from '../../../components/Navbar';
+import StudioLoader from '../../../components/StudioLoader';
 import UserAuthModal from '../../../components/UserAuthModal';
-import CamBoothModal from '../../../components/CamBoothModal';
+import SelfieModal from '../../../components/SelfieModal';
 import {
   API_BASE,
+  getMediaOriginalDownloadUrl,
   getEvent,
   getEventMedia,
   getEventPersonalMedia,
@@ -472,13 +476,15 @@ function EventDetailContent({ slug }: { slug: string }) {
 
   if (loading) {
     return (
-      <main className="cam-page cam-existing-page min-h-screen bg-[#FFF5DC] text-[#233958]">
+      <div className="min-h-screen bg-[#FAF7F0] text-[#2B2B2B] flex flex-col">
         <Navbar user={user} onOpenAuth={() => setShowAuthModal(true)} onOpenSelfie={handleOpenBooth} />
-        <div className="max-w-6xl mx-auto px-6 py-24 text-center">
-          <div className="w-12 h-12 border-4 border-[#233958] border-t-[#FFCF36] rounded-full animate-spin mx-auto mb-4" />
-          <p className="text-sm font-mono uppercase tracking-wider text-[#233958] font-black">{t("Loading your event…")}</p>
-        </div>
-      </main>
+        <StudioLoader
+          variant="section"
+          className="py-24"
+          label={t("Loading your event…")}
+          caption="PowerPlay 3.0 · CAM."
+        />
+      </div>
     );
   }
 
@@ -491,66 +497,69 @@ function EventDetailContent({ slug }: { slug: string }) {
       error.toLowerCase().includes('unlisted')
     );
     return (
-      <main className="cam-page cam-existing-page min-h-screen bg-[#FFF5DC] text-[#233958]">
+      <div className="min-h-screen bg-[#FAF7F0] text-[#2B2B2B] flex flex-col">
         <Navbar user={user} onOpenAuth={() => setShowAuthModal(true)} onOpenSelfie={handleOpenBooth} />
-        <div className="max-w-xl mx-auto px-6 py-28 text-center">
-          <div className="bg-[#FFFAF0] rounded-3xl border-2 sm:border-3 border-[#233958] p-8 sm:p-10 shadow-[8px_8px_0_#233958]">
-            <div className="w-14 h-14 rounded-2xl bg-rose-100 border-2 border-rose-600 text-rose-600 flex items-center justify-center mx-auto mb-4 shadow-[2px_2px_0_#233958]">
-              <Lock size={24} />
-            </div>
-            <h1 className="text-2xl sm:text-3xl font-black mb-3 text-[#233958]">
-              {isPrivateDenied ? (language === 'id' ? 'Acara Khusus Undangan' : 'Private Event') : t("Event not found")}
-            </h1>
-            <p className="text-xs font-bold text-[#233958]/70 mb-6 leading-relaxed">
-              {isPrivateDenied
-                ? (language === 'id'
-                    ? 'Acara ini bersifat tertutup. Hanya anggota yang menerima undangan dan masuk dengan email terdaftar yang dapat melihat foto atau mencari wajah.'
-                    : 'This event is private. Only invited members signed in with their invited email address can view gallery photos or search faces.')
-                : (error || t("We could not find this event."))}
-            </p>
-            <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
-              {!user && isPrivateDenied && (
-                <button
-                  onClick={() => setShowAuthModal(true)}
-                  className="w-full sm:w-auto px-5 py-2.5 bg-[#FFCF36] text-[#233958] border-2 border-[#233958] rounded-xl font-mono text-xs font-black uppercase tracking-wider hover:bg-[#ffd95e] transition-all shadow-[2px_2px_0_#233958]"
+        <main className="flex-1 max-w-xl w-full mx-auto px-4 sm:px-6 py-20 text-center">
+          <div className="bg-white rounded-3xl border border-[#2B2B2B]/10 overflow-hidden shadow-[0_18px_40px_-22px_rgba(24,34,52,0.14)]">
+            <div className="pp-palette-bar" aria-hidden="true" />
+            <div className="p-8 sm:p-10">
+              <div className="w-14 h-14 rounded-2xl bg-red-50 text-[#D12730] flex items-center justify-center mx-auto mb-5">
+                <Lock size={24} />
+              </div>
+              <h1 className="font-display text-2xl sm:text-3xl font-extrabold mb-3 text-[#1E2D4D] tracking-tight">
+                {isPrivateDenied ? (language === 'id' ? 'Acara Khusus Undangan' : 'Private Event') : t("Event not found")}
+              </h1>
+              <p className="text-sm text-[#5C6573] mb-7 leading-relaxed">
+                {isPrivateDenied
+                  ? (language === 'id'
+                      ? 'Acara ini bersifat tertutup. Hanya anggota yang menerima undangan dan masuk dengan email terdaftar yang dapat melihat foto atau mencari wajah.'
+                      : 'This event is private. Only invited members signed in with their invited email address can view gallery photos or search faces.')
+                  : (error || t("We could not find this event."))}
+              </p>
+              <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
+                {!user && isPrivateDenied && (
+                  <button
+                    onClick={() => setShowAuthModal(true)}
+                    className="w-full sm:w-auto px-5 py-2.5 bg-[#425D9A] hover:bg-[#354C82] text-white rounded-xl text-sm font-semibold transition-colors cursor-pointer"
+                  >
+                    {t("Sign in to your account")}
+                  </button>
+                )}
+                <Link
+                  href="/events"
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-white border border-[#2B2B2B]/14 text-[#2B2B2B] hover:bg-[#FAF7F0] rounded-xl text-sm font-semibold transition-colors"
                 >
-                  {t("Sign in to your account")}
-                </button>
-              )}
-              <Link
-                href="/events"
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-[#FFFAF0] border-2 border-[#233958] text-[#233958] hover:bg-white rounded-xl font-mono text-xs font-black uppercase tracking-wider transition-all shadow-[2px_2px_0_#233958]"
-              >
-                <ArrowLeft size={14} /> {t("View all events")}
-              </Link>
+                  <ArrowLeft size={15} /> {t("View all events")}
+                </Link>
+              </div>
             </div>
           </div>
-        </div>
-      </main>
+        </main>
+      </div>
     );
   }
 
   return (
-    <main className="cam-page cam-existing-page min-h-screen bg-[#FFF5DC] text-[#233958] font-sans pb-24">
+    <div className="min-h-screen bg-[#FAF7F0] text-[#2B2B2B] flex flex-col font-sans">
       <Navbar user={user} onOpenAuth={() => setShowAuthModal(true)} onOpenSelfie={handleOpenBooth} />
 
-      {/* Breadcrumb Navigation */}
-      <div className="border-b-2 border-[#233958] bg-[#FFF5DC]">
-        <div className="max-w-7xl mx-auto px-6 py-3 flex items-center gap-2 text-xs font-mono text-[#233958]/70 overflow-x-auto">
-          <Link href="/" className="hover:text-[#233958] font-bold transition-colors">{t("Home")}</Link>
-          <ChevronRight size={13} className="text-[#233958]" />
-          <Link href="/events" className="hover:text-[#233958] font-bold transition-colors">{t("Events")}</Link>
-          <ChevronRight size={13} className="text-[#233958]" />
-          <span className="text-[#233958] font-black truncate">{event.title}</span>
+      {/* Clean Subtle Breadcrumb */}
+      <div className="border-b border-[#2B2B2B]/8 bg-white/70">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2.5 flex items-center gap-2 text-xs text-[#5C6573] overflow-x-auto">
+          <Link href="/" className="hover:text-[#425D9A] font-medium transition-colors whitespace-nowrap">{t("Home")}</Link>
+          <ChevronRight size={13} className="text-[#5C6573]/50 shrink-0" />
+          <Link href="/events" className="hover:text-[#425D9A] font-medium transition-colors whitespace-nowrap">{t("Events")}</Link>
+          <ChevronRight size={13} className="text-[#5C6573]/50 shrink-0" />
+          <span className="text-[#1E2D4D] font-semibold truncate">{event.title}</span>
         </div>
       </div>
 
       {/* Invitation Acceptance Banner */}
       {inviteToken && (
-        <div className="bg-[#FFCF36] border-b-2 border-[#233958] py-3.5 px-6">
-          <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
-            <div className="flex items-center gap-2 text-[#233958] font-bold">
-              <Mail className="w-4 h-4 text-[#233958] shrink-0" />
+        <div className="bg-[#FFD100]/20 border-b border-[#FFD100]/50 py-3 px-4 sm:px-6">
+          <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-xs sm:text-sm">
+            <div className="flex items-center gap-2 text-[#1E2D4D] font-medium">
+              <Mail className="w-4 h-4 text-[#425D9A] shrink-0" />
               <span>
                 {language === 'id'
                   ? 'Anda memiliki tautan undangan untuk acara ini.'
@@ -561,22 +570,22 @@ function EventDetailContent({ slug }: { slug: string }) {
               <button
                 onClick={handleAcceptInvite}
                 disabled={acceptingInvite}
-                className="px-4 py-2 bg-[#233958] hover:bg-[#1a2b40] disabled:bg-gray-400 text-[#FFCF36] border-2 border-[#233958] rounded-xl font-mono text-xs font-black uppercase tracking-wider transition-all shadow-[2px_2px_0_#233958] flex items-center gap-1.5 shrink-0"
+                className="px-4 py-2 bg-[#425D9A] hover:bg-[#354C82] disabled:opacity-50 text-white rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5 shrink-0 cursor-pointer"
               >
-                <UserCheck size={13} />
+                <UserCheck size={14} />
                 <span>{acceptingInvite ? t("Processing…") : t("Accept Invitation")}</span>
               </button>
             ) : (
               <button
                 onClick={() => setShowAuthModal(true)}
-                className="px-4 py-2 bg-[#233958] hover:bg-[#1a2b40] text-[#FFCF36] border-2 border-[#233958] rounded-xl font-mono text-xs font-black uppercase tracking-wider transition-all shadow-[2px_2px_0_#233958] shrink-0"
+                className="px-4 py-2 bg-[#425D9A] hover:bg-[#354C82] text-white rounded-xl text-xs font-semibold transition-colors shrink-0 cursor-pointer"
               >
                 {t("Sign in with invited email")}
               </button>
             )}
           </div>
           {inviteFeedback && (
-            <div className={`max-w-7xl mx-auto mt-2 text-xs font-mono font-bold ${inviteFeedback.error ? 'text-rose-700' : 'text-emerald-800'}`}>
+            <div className={`max-w-7xl mx-auto mt-2 text-xs font-semibold ${inviteFeedback.error ? 'text-[#D12730]' : 'text-emerald-700'}`}>
               {inviteFeedback.message}
             </div>
           )}
@@ -585,19 +594,19 @@ function EventDetailContent({ slug }: { slug: string }) {
 
       {/* QR Session Claim Banner */}
       {claimToken && (
-        <div className="bg-[#FFCF36] border-b-2 border-[#233958] py-3.5 px-6">
+        <div className="bg-[#425D9A]/8 border-b border-[#425D9A]/15 py-3.5 px-4 sm:px-6">
           <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
-            <div className="flex items-center gap-2.5 text-[#233958]">
-              <div className="w-8 h-8 rounded-lg bg-[#233958] text-[#FFCF36] flex items-center justify-center shrink-0 border border-[#233958]">
+            <div className="flex items-center gap-3 text-[#1E2D4D]">
+              <div className="w-9 h-9 rounded-xl bg-[#425D9A] text-[#FFD100] flex items-center justify-center shrink-0">
                 <Sparkles size={16} />
               </div>
               <div>
-                <p className="font-black text-[#233958] text-xs">
+                <p className="font-bold text-[#1E2D4D] text-sm">
                   {language === 'id'
-                    ? 'Foto Photobooth Terdeteksi dari QR Code!'
-                    : 'Photobooth Session Detected from QR Code!'}
+                    ? 'Foto Photobooth Terdeteksi dari QR Code'
+                    : 'Photobooth Session Detected from QR Code'}
                 </p>
-                <p className="text-[11px] text-[#233958]/80 font-bold mt-0.5">
+                <p className="text-xs text-[#5C6573] mt-0.5">
                   {claimResolved?.alreadyClaimed
                     ? (language === 'id'
                         ? 'Sesi foto ini telah diklaim sebelumnya.'
@@ -610,26 +619,24 @@ function EventDetailContent({ slug }: { slug: string }) {
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
-              {/* Direct download without account */}
               {claimResolved?.media?.previewUrl && (
                 <a
                   href={`${API_BASE}${claimResolved.media.previewUrl}`}
                   download={`cam-booth-${claimToken.substring(0, 8)}.png`}
-                  className="px-3 py-2 bg-white border-2 border-[#233958] hover:bg-[#FFFDF7] text-[#233958] rounded-xl font-mono text-xs font-black uppercase tracking-wider transition-all shadow-[2px_2px_0_#233958] flex items-center gap-1.5"
+                  className="px-3.5 py-2 bg-white border border-[#2B2B2B]/14 hover:bg-[#FAF7F0] text-[#2B2B2B] rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5"
                 >
-                  <Download size={13} />
+                  <Download size={14} />
                   <span>{t("Direct Download")}</span>
                 </a>
               )}
 
-              {/* Claim to account */}
               {!claimResolved?.alreadyClaimed && (
                 <button
                   onClick={handleClaimSession}
                   disabled={claiming || claimLoading}
-                  className="px-4 py-2 bg-[#233958] hover:bg-[#1a2b40] disabled:bg-gray-400 text-[#FFCF36] border-2 border-[#233958] rounded-xl font-mono text-xs font-black uppercase tracking-wider transition-all shadow-[2px_2px_0_#233958] flex items-center gap-1.5"
+                  className="px-4 py-2 bg-[#425D9A] hover:bg-[#354C82] disabled:opacity-50 text-white rounded-xl text-xs font-semibold transition-colors flex items-center gap-1.5 cursor-pointer"
                 >
-                  <ShieldCheck size={13} />
+                  <ShieldCheck size={14} />
                   <span>{claiming ? t("Claiming…") : t("Claim to My Account")}</span>
                 </button>
               )}
@@ -638,12 +645,12 @@ function EventDetailContent({ slug }: { slug: string }) {
 
           {claimFeedback && (
             <div
-              className={`max-w-7xl mx-auto mt-2 p-2.5 rounded-xl border-2 font-mono text-xs font-bold flex items-center justify-between ${
-                claimFeedback.error ? 'bg-rose-50 border-rose-400 text-rose-800' : 'bg-emerald-50 border-emerald-400 text-emerald-800'
+              className={`max-w-7xl mx-auto mt-2.5 p-3 rounded-xl border text-xs font-medium flex items-center justify-between ${
+                claimFeedback.error ? 'bg-red-50 border-red-200 text-red-800' : 'bg-emerald-50 border-emerald-200 text-emerald-800'
               }`}
             >
               <span>{claimFeedback.message}</span>
-              <button onClick={() => setClaimFeedback(null)} className="underline ml-2">
+              <button onClick={() => setClaimFeedback(null)} className="underline font-semibold ml-2">
                 {t("Dismiss")}
               </button>
             </div>
@@ -651,156 +658,191 @@ function EventDetailContent({ slug }: { slug: string }) {
         </div>
       )}
 
-      {/* Event Header Hero Ticket */}
-      <section className="bg-[#FFF5DC] pt-6 pb-8 px-4 sm:px-6">
-        <div className="max-w-7xl mx-auto">
-          <div className="bg-white rounded-3xl border-2 sm:border-3 border-[#233958] shadow-[6px_6px_0_#233958] p-6 sm:p-8 flex flex-col lg:flex-row lg:items-start lg:justify-between gap-8">
-            <div className="flex-1 min-w-0">
-              {/* Collection or Status Pill */}
-              <div className="flex flex-wrap items-center gap-2 mb-3">
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-[#FFCF36] border border-[#233958] text-[#233958] rounded-full text-[11px] font-mono font-black uppercase tracking-wider shadow-2xs">
-                  <span>✦ ACARA PHOTOBOOTH</span>
-                </span>
-                {event.collection && (
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6 pb-20">
+        {/* Clean Modern Event Hero Card */}
+        <section className="bg-white rounded-3xl border border-[#2B2B2B]/10 shadow-[0_14px_34px_-20px_rgba(24,34,52,0.12)] overflow-hidden relative">
+          <div className="pp-palette-bar" aria-hidden="true" />
+          <div className="p-6 sm:p-8 lg:p-9 relative">
+            <img
+              src="/event/bunga.png"
+              alt=""
+              aria-hidden="true"
+              className="hidden lg:block absolute -bottom-4 -right-4 w-24 h-auto opacity-[0.14] pointer-events-none select-none"
+            />
+
+            <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-7">
+              <div className="flex-1 min-w-0 space-y-4">
+                {/* Category & Collection Badges */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-[#425D9A]/10 text-[#425D9A] rounded-full text-[11px] font-bold uppercase tracking-[0.08em]">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#D12730]" aria-hidden="true" />
+                    <span>{language === 'id' ? 'Dokumentasi Resmi Acara' : 'Official Event Coverage'}</span>
+                  </span>
+                  {event.collection && (
+                    <Link
+                      href={`/collections/${event.collection.slug}`}
+                      className="inline-flex items-center gap-1.5 px-3 py-1 bg-[#FAF7F0] border border-[#2B2B2B]/10 text-[#2B2B2B] hover:border-[#425D9A]/35 rounded-full text-[11px] font-semibold transition-colors"
+                    >
+                      <Layers size={12} className="text-[#425D9A]" />
+                      <span>{event.collection.title}</span>
+                    </Link>
+                  )}
+                </div>
+
+                <div>
+                  <h1 className="font-display text-2xl sm:text-3xl lg:text-4xl font-extrabold leading-tight tracking-tight text-[#1E2D4D]">
+                    {event.title}
+                  </h1>
+                  {event.description && (
+                    <p className="text-sm sm:text-[15px] text-[#5C6573] leading-relaxed mt-2 max-w-2xl">
+                      {event.description}
+                    </p>
+                  )}
+                </div>
+
+                {/* Metadata + Inline Clean Metrics */}
+                <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-[#5C6573] pt-1">
+                  <span className="inline-flex items-center gap-1.5 font-medium">
+                    <Calendar size={14} className="text-[#D12730]" />
+                    <span>{formatDate(event.date)}</span>
+                  </span>
+                  {event.location && (
+                    <span className="inline-flex items-center gap-1.5 font-medium">
+                      <MapPin size={14} className="text-[#425D9A]" />
+                      <span>{event.location}</span>
+                    </span>
+                  )}
+                  {event.organizer && (
+                    <span className="inline-flex items-center gap-1.5 font-medium">
+                      <UserCheck size={14} className="text-[#5B2C6F]" />
+                      <span>{t("Organiser:")} <strong className="text-[#2B2B2B]">{event.organizer.name}</strong></span>
+                    </span>
+                  )}
+                </div>
+
+                {/* Sleek Flat Stat Strip (zero nested heavy shadows) */}
+                <div className="grid grid-cols-3 max-w-md rounded-2xl bg-[#FAF7F0] border border-[#2B2B2B]/8 divide-x divide-[#2B2B2B]/8">
+                  <div className="px-4 py-3">
+                    <span className="text-[11px] font-medium text-[#5C6573] block">{t("Photos & videos")}</span>
+                    <span className="font-display text-xl font-extrabold text-[#1E2D4D] tabular-nums">{event.mediaCount || 0}</span>
+                  </div>
+                  <div className="px-4 py-3">
+                    <span className="text-[11px] font-medium text-[#5C6573] block">{t("Photos")}</span>
+                    <span className="font-display text-xl font-extrabold text-[#1E2D4D] tabular-nums">{event.photosCount || 0}</span>
+                  </div>
+                  <div className="px-4 py-3">
+                    <span className="text-[11px] font-medium text-[#5C6573] block">{t("Video clips")}</span>
+                    <span className="font-display text-xl font-extrabold text-[#1E2D4D] tabular-nums">{event.videosCount || 0}</span>
+                  </div>
+                </div>
+
+                {/* Calm Photobooth Privacy Note */}
+                <div className="p-3.5 rounded-2xl bg-[#FAF7F0]/75 border border-[#2B2B2B]/8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs">
+                  <div className="flex items-start gap-2.5">
+                    <div className="w-7 h-7 rounded-lg bg-[#425D9A]/12 text-[#425D9A] flex items-center justify-center shrink-0 mt-0.5">
+                      <Lock size={14} />
+                    </div>
+                    <div className="space-y-0.5">
+                      <span className="font-bold text-[#1E2D4D] block">
+                        {language === 'id' ? 'Hasil Sesi Photobooth Bersifat Privat' : 'Photobooth Results Are Strictly Private'}
+                      </span>
+                      <span className="text-[#5C6573] leading-relaxed block">
+                        {language === 'id'
+                          ? 'Galeri ini memuat dokumentasi acara dari Tim Media. Foto bilik photobooth dibuka khusus lewat kode QR struk Anda.'
+                          : 'This gallery shows event documentation from the media team. Booth sessions unlock privately via your QR receipt.'}
+                      </span>
+                    </div>
+                  </div>
                   <Link
-                    href={`/collections/${event.collection.slug}`}
-                    className="inline-flex items-center gap-1.5 px-3 py-1 bg-[#FFF5DC] border border-[#233958] text-[#233958] hover:bg-[#FFCF36] rounded-full text-[11px] font-mono font-bold transition-colors"
+                    href="/c"
+                    className="px-3 py-1.5 rounded-lg border border-[#2B2B2B]/12 bg-white hover:bg-[#FAF7F0] text-[#425D9A] font-semibold text-xs transition-colors flex items-center gap-1.5 shrink-0"
                   >
-                    <Layers size={13} />
-                    <span>{t("Collection:")} {event.collection.title}</span>
+                    <Camera size={13} />
+                    <span>{language === 'id' ? 'Klaim Struk QR' : 'Claim QR'}</span>
+                  </Link>
+                </div>
+              </div>
+
+              {/* Action CTA Column */}
+              <div className="flex flex-col sm:flex-row lg:flex-col items-stretch gap-2.5 shrink-0 lg:w-64">
+                <button
+                  onClick={handleOpenBooth}
+                  className="flex items-center justify-center gap-2 px-5 py-3.5 rounded-xl bg-[#D12730] hover:bg-[#B81F28] text-white text-sm font-bold transition-all shadow-[0_8px_18px_-8px_rgba(209,39,48,0.5)] cursor-pointer"
+                >
+                  <Sparkles size={16} />
+                  <span>{language === 'id' ? 'Cari Foto Wajah Saya' : 'Find My Photos'}</span>
+                </button>
+
+                <button
+                  onClick={handleCopyLink}
+                  className="flex items-center justify-center gap-2 px-5 py-3 rounded-xl border border-[#2B2B2B]/14 bg-white hover:bg-[#FAF7F0] text-[#2B2B2B] text-sm font-semibold transition-colors cursor-pointer"
+                >
+                  {copied ? <Check size={15} className="text-emerald-600" /> : <Share2 size={15} className="text-[#425D9A]" />}
+                  <span>{copied ? t("Link copied!") : t("Share event")}</span>
+                </button>
+
+                {(user?.role === 'ORGANIZER' || user?.role === 'ADMIN') && (
+                  <Link
+                    href={`/organizer?event=${event.slug}`}
+                    className="flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#425D9A] hover:bg-[#354C82] text-white text-xs font-semibold transition-colors"
+                  >
+                    <UploadCloud size={15} />
+                    <span>{t("Manage & upload photos")}</span>
                   </Link>
                 )}
               </div>
-
-              <h1 className="text-3xl md:text-4xl lg:text-5xl font-black leading-tight tracking-tight text-[#233958] mb-3">
-                {event.title}
-              </h1>
-
-              {event.description && (
-                <p className="text-sm sm:text-base text-[#233958]/80 font-medium leading-relaxed mb-5 max-w-2xl">
-                  {event.description}
-                </p>
-              )}
-
-              {/* Event Metadata (Date, Location, Organizer) */}
-              <div className="flex flex-wrap items-center gap-y-2 gap-x-5 text-xs font-mono font-bold text-[#233958]/80 pt-2 border-t border-[#233958]/15">
-                <div className="flex items-center gap-2">
-                  <Calendar size={14} className="text-[#AD294F]" />
-                  <span>{formatDate(event.date)}</span>
-                </div>
-                {event.location && (
-                  <div className="flex items-center gap-2">
-                    <MapPin size={14} className="text-[#AD294F]" />
-                    <span>{event.location}</span>
-                  </div>
-                )}
-                {event.organizer && (
-                  <div className="flex items-center gap-2">
-                    <UserCheck size={14} className="text-[#AD294F]" />
-                    <span>{t("Organiser:")} <strong>{event.organizer.name}</strong></span>
-                  </div>
-                )}
-              </div>
-
-              {/* Quick Stats Strip */}
-              <div className="mt-5 p-3.5 bg-[#FFF5DC] rounded-xl border-2 border-[#233958] inline-flex flex-wrap items-center gap-6 sm:gap-8 text-xs font-mono shadow-[2px_2px_0_#233958]">
-                <div>
-                  <span className="text-[#233958]/70 uppercase tracking-widest block text-[10px] font-bold">{t("Photos & videos")}</span>
-                  <span className="text-lg font-black text-[#233958]">{event.mediaCount || 0}</span>
-                </div>
-                <div className="w-px h-7 bg-[#233958]/20 hidden sm:block" />
-                <div>
-                  <span className="text-[#233958]/70 uppercase tracking-widest block text-[10px] font-bold">{t("Photos")}</span>
-                  <span className="text-lg font-black text-[#233958]">{event.photosCount || 0}</span>
-                </div>
-                <div className="w-px h-7 bg-[#233958]/20 hidden sm:block" />
-                <div>
-                  <span className="text-[#233958]/70 uppercase tracking-widest block text-[10px] font-bold">{t("Video clips")}</span>
-                  <span className="text-lg font-black text-[#233958]">{event.videosCount || 0}</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Event Actions & CTA Column */}
-            <div className="flex flex-col sm:flex-row lg:flex-col items-stretch gap-3 shrink-0 lg:w-64">
-              <button
-                onClick={handleOpenBooth}
-                className="flex items-center justify-center gap-2.5 px-6 py-3.5 rounded-xl border-2 border-[#233958] bg-[#FFCF36] text-[#233958] hover:bg-[#ffd95e] text-xs font-mono font-black uppercase tracking-wider transition-all shadow-[4px_4px_0_#233958] active:translate-y-0.5 active:shadow-[2px_2px_0_#233958]"
-              >
-                <Camera size={18} />
-                <span>{t("Open photo booth")}</span>
-              </button>
-
-              <button
-                onClick={handleCopyLink}
-                className="flex items-center justify-center gap-2 px-5 py-3 rounded-xl border-2 border-[#233958] bg-white text-[#233958] hover:bg-[#FFFDF7] text-xs font-mono font-black uppercase tracking-wider transition-all shadow-[3px_3px_0_#233958]"
-              >
-                {copied ? <Check size={16} className="text-emerald-600" /> : <Share2 size={16} />}
-                <span>{copied ? t("Link copied!") : t("Share event")}</span>
-              </button>
-
-              {user?.role === 'ORGANIZER' && (
-                <Link
-                  href={`/organizer?event=${event.slug}`}
-                  className="flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl border-2 border-[#233958] bg-[#233958] text-[#FFCF36] text-xs font-mono font-black uppercase tracking-wider hover:bg-[#1a2b40] transition-all shadow-[3px_3px_0_#233958]"
-                >
-                  <UploadCloud size={15} />
-                  <span>{t("Manage & upload photos")}</span>
-                </Link>
-              )}
             </div>
           </div>
-        </div>
-      </section>
+        </section>
 
-      {/* Main Content Area */}
-      <div className="max-w-7xl mx-auto px-6 mt-4">
-        {/* Navigation Tabs */}
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-4 mb-6 border-b-2 border-[#233958]/20">
-          <div className="flex items-center gap-2 p-1.5 bg-white rounded-2xl border-2 border-[#233958] shadow-[3px_3px_0_#233958] overflow-x-auto">
+        {/* Clean Segmented Tabs + Filters Bar */}
+        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+          <div className="inline-flex items-center gap-1 p-1 bg-white rounded-2xl border border-[#2B2B2B]/10 shadow-2xs overflow-x-auto self-start max-w-full">
             <button
               onClick={() => setActiveTab('personal')}
-              className={`px-5 py-2 rounded-xl text-xs font-mono uppercase tracking-wider transition-all flex items-center gap-2 whitespace-nowrap ${
+              className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer ${
                 activeTab === 'personal'
-                  ? 'bg-[#233958] text-[#FFCF36] font-black border-2 border-[#233958] shadow-[2px_2px_0_#233958]'
-                  : 'bg-transparent text-[#233958] font-bold hover:bg-[#FFCF36]/20'
+                  ? 'bg-[#425D9A] text-white shadow-xs'
+                  : 'text-[#5C6573] hover:text-[#1E2D4D] hover:bg-[#FAF7F0]'
               }`}
             >
               <Sparkles size={14} />
-              <span>{t("My photos (")}{personalMedia.length})</span>
+              <span>{language === 'id' ? `Foto Wajah Saya (${personalMedia.length})` : `My Matched Photos (${personalMedia.length})`}</span>
             </button>
 
             <button
               onClick={() => setActiveTab('all')}
-              className={`px-5 py-2 rounded-xl text-xs font-mono uppercase tracking-wider transition-all flex items-center gap-2 whitespace-nowrap ${
+              className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer ${
                 activeTab === 'all'
-                  ? 'bg-[#233958] text-[#FFCF36] font-black border-2 border-[#233958] shadow-[2px_2px_0_#233958]'
-                  : 'bg-transparent text-[#233958] font-bold hover:bg-[#FFCF36]/20'
+                  ? 'bg-[#425D9A] text-white shadow-xs'
+                  : 'text-[#5C6573] hover:text-[#1E2D4D] hover:bg-[#FAF7F0]'
               }`}
             >
               <Camera size={14} />
-              <span>{t("All event photos (")}{event.mediaCount || 0})</span>
+              <span>{language === 'id' ? `Semua Foto Acara (${event.mediaCount || 0})` : `All Event Media (${event.mediaCount || 0})`}</span>
             </button>
           </div>
 
           {/* Tab Specific Filters */}
           {activeTab === 'personal' && user?.hasScannedFace && (
-            <div className="hidden sm:flex items-center gap-3 text-xs font-mono">
-              <SlidersHorizontal size={14} className="text-[#233958]/60" />
-              <span className="text-[#233958]/80 font-bold">{t("Matching sensitivity:")}</span>
-              <div className="flex bg-white rounded-xl border-2 border-[#233958] p-0.5 shadow-[2px_2px_0_#233958]">
+            <div className="flex items-center gap-2.5 text-xs">
+              <span className="inline-flex items-center gap-1.5 text-[#5C6573] font-medium">
+                <SlidersHorizontal size={13} />
+                <span>{t("Matching sensitivity:")}</span>
+              </span>
+              <div className="inline-flex bg-white rounded-xl border border-[#2B2B2B]/10 p-1 shadow-2xs">
                 {[
-                  { label: 'Tinggi', val: 0.35 },
+                  { label: language === 'id' ? 'Tinggi' : 'Strict', val: 0.35 },
                   { label: t("Balanced"), val: 0.5 },
                   { label: t("Broader"), val: 0.65 },
                 ].map((item) => (
                   <button
                     key={item.label}
                     onClick={() => setSensitivity(item.val)}
-                    className={`px-3 py-1 text-[11px] font-bold rounded-lg transition-colors ${
+                    className={`px-3 py-1 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
                       sensitivity === item.val
-                        ? 'bg-[#233958] text-[#FFCF36]'
-                        : 'text-[#233958] hover:bg-[#FFCF36]/20'
+                        ? 'bg-[#1E2D4D] text-white'
+                        : 'text-[#5C6573] hover:text-[#1E2D4D]'
                     }`}
                   >
                     {item.label}
@@ -811,18 +853,18 @@ function EventDetailContent({ slug }: { slug: string }) {
           )}
 
           {activeTab === 'all' && (
-            <div className="flex items-center gap-2 text-xs font-mono">
-              {(['ALL', 'PHOTO', 'VIDEO'] as const).map((t) => (
+            <div className="inline-flex items-center gap-1 bg-white p-1 rounded-xl border border-[#2B2B2B]/10 shadow-2xs self-start">
+              {(['ALL', 'PHOTO', 'VIDEO'] as const).map((mediaType) => (
                 <button
-                  key={t}
-                  onClick={() => setMediaTypeFilter(t)}
-                  className={`px-3.5 py-1.5 rounded-xl border-2 border-[#233958] font-black transition-all ${
-                    mediaTypeFilter === t
-                      ? 'bg-[#233958] text-[#FFCF36] shadow-[2px_2px_0_#233958]'
-                      : 'bg-white text-[#233958] hover:bg-[#FFCF36]/20 shadow-xs'
+                  key={mediaType}
+                  onClick={() => setMediaTypeFilter(mediaType)}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                    mediaTypeFilter === mediaType
+                      ? 'bg-[#1E2D4D] text-white'
+                      : 'text-[#5C6573] hover:text-[#1E2D4D]'
                   }`}
                 >
-                  {t === 'ALL' ? 'Semua' : t === 'PHOTO' ? 'Foto' : 'Video'}
+                  {mediaType === 'ALL' ? (language === 'id' ? 'Semua' : 'All') : mediaType === 'PHOTO' ? (language === 'id' ? 'Foto' : 'Photos') : 'Video'}
                 </button>
               ))}
             </div>
@@ -833,166 +875,186 @@ function EventDetailContent({ slug }: { slug: string }) {
         {activeTab === 'personal' && (
           <div>
             {!user ? (
-              // Unauthenticated VIP Face Match Card
-              <div className="bg-white rounded-3xl border-2 sm:border-3 border-[#233958] p-8 md:p-10 text-center max-w-2xl mx-auto shadow-[6px_6px_0_#233958]">
-                <div className="w-16 h-16 rounded-2xl bg-[#FFCF36] border-2 border-[#233958] text-[#233958] flex items-center justify-center mx-auto mb-4 shadow-[3px_3px_0_#233958]">
-                  <Lock size={28} />
+              <div className="bg-white rounded-3xl border border-[#2B2B2B]/10 p-8 sm:p-10 text-center max-w-2xl mx-auto shadow-[0_14px_34px_-20px_rgba(24,34,52,0.12)]">
+                <div className="w-14 h-14 rounded-2xl bg-[#425D9A]/10 text-[#425D9A] flex items-center justify-center mx-auto mb-5">
+                  <Lock size={24} />
                 </div>
-                <h3 className="text-2xl font-black mb-2 text-[#233958]">{t("Find your moments at this event")}</h3>
-                <p className="text-xs font-bold text-[#233958]/70 leading-relaxed mb-6 font-sans max-w-md mx-auto">
+                <h2 className="font-display text-2xl font-extrabold mb-2 text-[#1E2D4D]">
+                  {t("Find your moments at this event")}
+                </h2>
+                <p className="text-sm text-[#5C6573] leading-relaxed mb-7 max-w-md mx-auto">
                   {t("Sign in to connect your face and find the photos and videos you appear in at this event.")}
                 </p>
 
-                {/* 3 Step Visual Guide */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-6 text-left">
-                  <div className="p-3 rounded-xl bg-[#FFF5DC] border border-[#233958]/20 flex items-start gap-2.5">
-                    <span className="w-6 h-6 rounded-full bg-[#233958] text-[#FFCF36] flex items-center justify-center font-mono text-xs font-black shrink-0">1</span>
-                    <span className="text-[11px] font-bold text-[#233958] leading-snug">Masuk atau daftarkan akun Anda</span>
-                  </div>
-                  <div className="p-3 rounded-xl bg-[#FFF5DC] border border-[#233958]/20 flex items-start gap-2.5">
-                    <span className="w-6 h-6 rounded-full bg-[#233958] text-[#FFCF36] flex items-center justify-center font-mono text-xs font-black shrink-0">2</span>
-                    <span className="text-[11px] font-bold text-[#233958] leading-snug">Ambil 1 foto selfie panduan</span>
-                  </div>
-                  <div className="p-3 rounded-xl bg-[#FFF5DC] border border-[#233958]/20 flex items-start gap-2.5">
-                    <span className="w-6 h-6 rounded-full bg-[#233958] text-[#FFCF36] flex items-center justify-center font-mono text-xs font-black shrink-0">3</span>
-                    <span className="text-[11px] font-bold text-[#233958] leading-snug">Foto Anda langsung terkumpul otomatis</span>
-                  </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-7 text-left">
+                  {[
+                    language === 'id' ? 'Masuk atau daftarkan akun Anda' : 'Sign in or create your account',
+                    language === 'id' ? 'Ambil 1 foto selfie panduan' : 'Take 1 quick guide selfie',
+                    language === 'id' ? 'Foto Anda langsung terkumpul otomatis' : 'Your matched photos appear instantly',
+                  ].map((stepText, idx) => (
+                    <div key={idx} className="p-3.5 rounded-2xl bg-[#FAF7F0] border border-[#2B2B2B]/6 flex items-start gap-2.5">
+                      <span className="w-6 h-6 rounded-full bg-[#425D9A] text-white flex items-center justify-center text-xs font-bold shrink-0">
+                        {idx + 1}
+                      </span>
+                      <span className="text-xs font-medium text-[#2B2B2B] leading-snug">{stepText}</span>
+                    </div>
+                  ))}
                 </div>
 
-                <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
-                  <button
-                    onClick={() => setShowAuthModal(true)}
-                    className="w-full sm:w-auto px-8 py-3.5 bg-[#233958] text-[#FFCF36] border-2 border-[#233958] rounded-xl font-mono text-xs font-black uppercase tracking-wider hover:bg-[#1a2b40] transition-all shadow-[3px_3px_0_#233958]"
-                  >
-                    {t("Sign in / Create account")}
-                  </button>
-                </div>
+                <button
+                  onClick={() => setShowAuthModal(true)}
+                  className="px-7 py-3 bg-[#425D9A] hover:bg-[#354C82] text-white rounded-xl text-sm font-semibold transition-colors shadow-xs cursor-pointer"
+                >
+                  {t("Sign in / Create account")}
+                </button>
               </div>
             ) : !user.hasScannedFace ? (
-              // User logged in but hasn't scanned face yet
-              <div className="bg-white rounded-3xl border-2 sm:border-3 border-[#233958] p-8 md:p-12 text-center max-w-2xl mx-auto shadow-[6px_6px_0_#233958]">
-                <div className="w-16 h-16 rounded-2xl bg-[#FFCF36] border-2 border-[#233958] text-[#233958] flex items-center justify-center mx-auto mb-5 shadow-[3px_3px_0_#233958]">
-                  <Camera size={28} />
+              <div className="bg-white rounded-3xl border border-[#2B2B2B]/10 p-8 sm:p-10 text-center max-w-xl mx-auto shadow-[0_14px_34px_-20px_rgba(24,34,52,0.12)]">
+                <div className="w-14 h-14 rounded-2xl bg-[#FFD100]/25 text-[#1E2D4D] flex items-center justify-center mx-auto mb-5">
+                  <Camera size={26} />
                 </div>
-                <h3 className="text-2xl font-black mb-3 text-[#233958]">{t("Find your photos with a selfie")}</h3>
-                <p className="text-xs font-bold text-[#233958]/70 leading-relaxed mb-6 font-sans">
-                  {t("Hello")}{" "}<strong>{user.name}</strong>{t(", take a selfie or use the photo booth to find your moments at")}{" "}<em>{event.title}</em> {t("with face matching.")}</p>
+                <h2 className="font-display text-2xl font-extrabold mb-2 text-[#1E2D4D]">
+                  {t("Find your photos with a selfie")}
+                </h2>
+                <p className="text-sm text-[#5C6573] leading-relaxed mb-7">
+                  {language === 'id' ? (
+                    <>
+                      Halo <strong className="text-[#1E2D4D]">{user.name}</strong>, ambil foto selfie singkat atau unggah foto wajahmu untuk menemukan momen kamu di{' '}
+                      <em className="not-italic font-semibold text-[#1E2D4D]">{event.title}</em>.
+                    </>
+                  ) : (
+                    <>
+                      Hello <strong className="text-[#1E2D4D]">{user.name}</strong>, capture a quick selfie or upload a face photo to find your moments at{' '}
+                      <em className="not-italic font-semibold text-[#1E2D4D]">{event.title}</em>.
+                    </>
+                  )}
+                </p>
                 <button
                   onClick={handleOpenBooth}
-                  className="px-8 py-3.5 bg-[#FFCF36] text-[#233958] border-2 border-[#233958] rounded-xl font-mono text-xs font-black uppercase tracking-wider hover:bg-[#ffd95e] transition-all shadow-[3px_3px_0_#233958] inline-flex items-center gap-2"
+                  className="px-7 py-3 bg-[#D12730] hover:bg-[#B81F28] text-white rounded-xl text-sm font-semibold transition-colors inline-flex items-center gap-2 shadow-xs cursor-pointer"
                 >
                   <Camera size={16} />
-                  <span>{t("Take a selfie")}</span>
+                  <span>{language === 'id' ? 'Ambil Selfie / Unggah Foto Wajah' : 'Capture / Upload Face Photo'}</span>
                 </button>
               </div>
             ) : personalStatus?.code === 'PROFILE_REQUIRED' ? (
-              <div className="bg-white rounded-3xl border-2 sm:border-3 border-[#233958] p-8 md:p-12 text-center max-w-2xl mx-auto shadow-[6px_6px_0_#233958]">
-                <div className="w-16 h-16 rounded-2xl bg-[#FFCF36] border-2 border-[#233958] text-[#233958] flex items-center justify-center mx-auto mb-5 shadow-[3px_3px_0_#233958]">
-                  <ShieldCheck size={28} />
+              <div className="bg-white rounded-3xl border border-[#2B2B2B]/10 p-8 sm:p-10 text-center max-w-xl mx-auto shadow-[0_14px_34px_-20px_rgba(24,34,52,0.12)]">
+                <div className="w-14 h-14 rounded-2xl bg-[#FFD100]/25 text-[#1E2D4D] flex items-center justify-center mx-auto mb-5">
+                  <ShieldCheck size={26} />
                 </div>
-                <h3 className="text-xl font-black mb-2 text-[#233958]">
+                <h2 className="font-display text-xl sm:text-2xl font-extrabold mb-2 text-[#1E2D4D]">
                   {language === 'id' ? 'Lengkapi Data Diri Sebelum Mencari' : 'Profile Details Required'}
-                </h3>
-                <p className="text-xs font-bold text-[#233958]/70 leading-relaxed mb-6 font-sans max-w-md mx-auto">
+                </h2>
+                <p className="text-sm text-[#5C6573] leading-relaxed mb-7 max-w-md mx-auto">
                   {language === 'id'
                     ? 'Untuk melindungi privasi dan ketertiban acara, lengkapi nama dan nomor WhatsApp Anda sebelum menjalankan pencarian wajah.'
                     : 'To protect privacy, please complete your name and WhatsApp number before searching faces.'}
                 </p>
-                <button
-                  onClick={handleOpenBooth}
-                  className="px-6 py-3.5 bg-[#233958] hover:bg-[#1a2b40] text-[#FFCF36] border-2 border-[#233958] rounded-xl font-mono text-xs font-black uppercase tracking-wider transition-all inline-flex items-center gap-2 shadow-[3px_3px_0_#233958]"
-                >
-                  <Camera size={16} />
-                  <span>{language === 'id' ? 'Lengkapi Data & Pindai Ulang' : 'Complete Details & Scan'}</span>
-                </button>
+                <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5">
+                  <button
+                    onClick={handleOpenBooth}
+                    className="w-full sm:w-auto px-6 py-3 bg-[#425D9A] hover:bg-[#354C82] text-white rounded-xl text-sm font-semibold transition-colors inline-flex items-center justify-center gap-2 cursor-pointer shadow-xs"
+                  >
+                    <Camera size={16} />
+                    <span>{language === 'id' ? 'Lengkapi Data & Pindai Ulang' : 'Complete Details & Scan'}</span>
+                  </button>
+                  <button
+                    onClick={() => setActiveTab('all')}
+                    className="w-full sm:w-auto px-5 py-3 bg-white border border-[#2B2B2B]/14 hover:bg-[#FAF7F0] text-[#2B2B2B] rounded-xl text-sm font-semibold transition-colors cursor-pointer"
+                  >
+                    {language === 'id' ? 'Lihat Semua Foto Acara' : 'Browse All Photos'}
+                  </button>
+                </div>
               </div>
             ) : personalStatus?.consentRevoked ? (
-              <div className="bg-white rounded-3xl border-2 sm:border-3 border-[#233958] p-8 md:p-12 text-center max-w-2xl mx-auto shadow-[6px_6px_0_#233958]">
-                <div className="w-16 h-16 rounded-2xl bg-rose-100 border-2 border-rose-600 text-rose-600 flex items-center justify-center mx-auto mb-5 shadow-[3px_3px_0_#233958]">
-                  <Lock size={28} />
+              <div className="bg-white rounded-3xl border border-[#2B2B2B]/10 p-8 sm:p-10 text-center max-w-xl mx-auto shadow-[0_14px_34px_-20px_rgba(24,34,52,0.12)]">
+                <div className="w-14 h-14 rounded-2xl bg-red-50 text-[#D12730] flex items-center justify-center mx-auto mb-5">
+                  <Lock size={26} />
                 </div>
-                <h3 className="text-xl font-black mb-2 text-[#233958]">
+                <h2 className="font-display text-xl sm:text-2xl font-extrabold mb-2 text-[#1E2D4D]">
                   {language === 'id' ? 'Persetujuan Pencarian Wajah Dicabut' : 'Face Matching Consent Withdrawn'}
-                </h3>
-                <p className="text-xs font-bold text-[#233958]/70 leading-relaxed mb-6 font-sans max-w-md mx-auto">
+                </h2>
+                <p className="text-sm text-[#5C6573] leading-relaxed mb-7 max-w-md mx-auto">
                   {language === 'id'
-                    ? 'Anda telah mencabut persetujuan biometrik di Pusat Privasi. Berikan persetujuan kembali jika ingin mencari foto dengan wajah Anda.'
-                    : 'You have withdrawn face biometric consent. Please grant consent again in Privacy Centre to enable face search.'}
+                    ? 'Anda telah mencabut persetujuan pencarian wajah di Pusat Privasi. Aktifkan kembali kapan saja jika ingin mencari foto Anda.'
+                    : 'You have withdrawn face search consent in the Privacy Centre. Re-enable it anytime to search your photos.'}
                 </p>
                 <Link
                   href="/privacy"
-                  className="px-6 py-3.5 bg-[#233958] hover:bg-[#1a2b40] text-[#FFCF36] border-2 border-[#233958] rounded-xl font-mono text-xs font-black uppercase tracking-wider transition-all inline-flex items-center gap-2 shadow-[3px_3px_0_#233958]"
+                  className="px-6 py-3 bg-[#425D9A] hover:bg-[#354C82] text-white rounded-xl text-sm font-semibold transition-colors inline-flex items-center gap-2"
                 >
-                  <span>{language === 'id' ? 'Kunjungi Pusat Privasi' : 'Open Privacy Centre'}</span>
+                  <span>{language === 'id' ? 'Buka Pusat Privasi' : 'Open Privacy Centre'}</span>
                 </Link>
               </div>
             ) : personalLoading ? (
-              <div className="text-center py-20">
-                <div className="w-10 h-10 border-4 border-[#233958] border-t-[#FFCF36] rounded-full animate-spin mx-auto mb-3" />
-                <p className="text-xs font-mono uppercase tracking-wider text-[#233958] font-black">{t("Finding your moments…")}</p>
-              </div>
+              <StudioLoader variant="section" compact label={t("Finding your moments…")} />
             ) : personalMedia.length === 0 ? (
-              <div className="bg-white rounded-3xl border-2 sm:border-3 border-[#233958] p-10 text-center max-w-2xl mx-auto shadow-[6px_6px_0_#233958]">
-                <Sparkles size={36} className="text-[#FFCF36] mx-auto mb-4" />
-                <h3 className="text-xl font-black mb-2 text-[#233958]">{t("No matching photos yet")}</h3>
-                <p className="text-xs font-bold text-[#233958]/70 mb-4 font-sans">
-                  {t("We have not found a match among")}{" "}{event.mediaCount || 0} {t("items at this event. The photographer may still be uploading photos.")}
+              <div className="bg-white rounded-3xl border border-[#2B2B2B]/10 p-8 sm:p-10 text-center max-w-xl mx-auto shadow-[0_14px_34px_-20px_rgba(24,34,52,0.12)]">
+                <div className="w-14 h-14 rounded-2xl bg-[#FFD100]/25 text-[#1E2D4D] flex items-center justify-center mx-auto mb-4">
+                  <Sparkles size={26} />
+                </div>
+                <h2 className="font-display text-xl sm:text-2xl font-extrabold mb-2 text-[#1E2D4D]">
+                  {t("No matching photos yet")}
+                </h2>
+                <p className="text-sm text-[#5C6573] mb-5 leading-relaxed">
+                  {t("We have not found a match among")} {event.mediaCount || 0} {t("items at this event. The photographer may still be uploading photos.")}
                 </p>
-                <p className="text-xs font-bold text-[#233958] mb-6 max-w-md mx-auto bg-[#FFF5DC] p-3 rounded-xl border-2 border-[#233958]/20">
-                  💡 {language === 'id'
-                    ? 'Tips: Pastikan wajah terlihat jelas tanpa masker/kacamata gelap, atau coba atur sensitivitas ke "Broader".'
-                    : 'Tip: Ensure your face is clearly lit without heavy occlusion, or adjust matching sensitivity to "Broader".'}
+                <p className="text-xs text-[#2B2B2B] mb-6 max-w-md mx-auto bg-[#FAF7F0] p-3.5 rounded-xl border border-[#2B2B2B]/8 leading-relaxed">
+                  {language === 'id'
+                    ? 'Tips: Pastikan wajah terlihat jelas dengan pencahayaan cukup, atau ubah tingkat kemiripan ke "Longgar".'
+                    : 'Tip: Ensure your face is clearly lit without occlusion, or switch matching sensitivity to "Broader".'}
                 </p>
-                <div className="flex flex-wrap items-center justify-center gap-3">
+                <div className="flex flex-wrap items-center justify-center gap-2.5">
                   <button
                     onClick={handleOpenBooth}
-                    className="px-4 py-2.5 bg-[#FFCF36] hover:bg-[#ffd95e] text-[#233958] border-2 border-[#233958] rounded-xl text-xs font-mono font-black inline-flex items-center gap-1.5 shadow-[2px_2px_0_#233958]"
+                    className="px-4 py-2.5 bg-[#D12730] hover:bg-[#B81F28] text-white rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <Camera size={14} />
                     <span>{language === 'id' ? 'Ambil Ulang Selfie' : 'Retake Selfie'}</span>
                   </button>
                   <button
                     onClick={() => setSensitivity(0.65)}
-                    className="px-4 py-2.5 bg-white hover:bg-gray-50 text-[#233958] border-2 border-[#233958] rounded-xl text-xs font-mono font-bold shadow-[2px_2px_0_#233958]"
+                    className="px-4 py-2.5 bg-white border border-[#2B2B2B]/14 hover:bg-[#FAF7F0] text-[#2B2B2B] rounded-xl text-xs font-semibold cursor-pointer"
                   >
                     {t("Try broader matching")}
                   </button>
                   <button
                     onClick={() => setActiveTab('all')}
-                    className="px-4 py-2.5 bg-[#233958] text-[#FFCF36] hover:bg-[#1a2b40] border-2 border-[#233958] rounded-xl text-xs font-mono font-black shadow-[2px_2px_0_#233958]"
+                    className="px-4 py-2.5 bg-[#425D9A] hover:bg-[#354C82] text-white rounded-xl text-xs font-semibold cursor-pointer"
                   >
                     {t("Browse all event photos")}
                   </button>
                 </div>
               </div>
             ) : (
-              // Matched media grid
               <div>
-                <div className="mb-4 text-xs font-mono text-gray-600 flex flex-wrap items-center justify-between gap-2">
+                <div className="mb-4 text-xs text-[#5C6573] flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-3">
-                    <span>{t("Found")}{" "}<strong>{personalMedia.length}</strong> {" "}{t("photos & videos matching your face")}</span>
+                    <span>
+                      {t("Found")} <strong className="text-[#1E2D4D]">{personalMedia.length}</strong> {t("photos & videos matching your face")}
+                    </span>
                     {personalMedia.length > 0 && (
-                      <div className="flex items-center gap-1 bg-white border border-[#223751]/15 rounded p-0.5 text-[11px]">
+                      <div className="inline-flex items-center gap-1 bg-white border border-[#2B2B2B]/10 rounded-xl p-1 text-xs">
                         <button
                           onClick={() => setFeedbackFilter('all')}
-                          className={`px-2 py-0.5 rounded transition-colors ${
-                            feedbackFilter === 'all' ? 'bg-[#223751] text-white font-bold' : 'text-gray-600 hover:text-black'
+                          className={`px-2.5 py-1 rounded-lg font-medium transition-colors cursor-pointer ${
+                            feedbackFilter === 'all' ? 'bg-[#1E2D4D] text-white' : 'text-[#5C6573] hover:text-[#1E2D4D]'
                           }`}
                         >
                           {t("All Matches")}
                         </button>
                         <button
                           onClick={() => setFeedbackFilter('confirmed')}
-                          className={`px-2 py-0.5 rounded transition-colors ${
-                            feedbackFilter === 'confirmed' ? 'bg-emerald-700 text-white font-bold' : 'text-gray-600 hover:text-black'
+                          className={`px-2.5 py-1 rounded-lg font-medium transition-colors cursor-pointer ${
+                            feedbackFilter === 'confirmed' ? 'bg-emerald-600 text-white' : 'text-[#5C6573] hover:text-[#1E2D4D]'
                           }`}
                         >
                           {t("Confirmed Only")}
                         </button>
                         <button
                           onClick={() => setFeedbackFilter('hide_rejected')}
-                          className={`px-2 py-0.5 rounded transition-colors ${
-                            feedbackFilter === 'hide_rejected' ? 'bg-[#5076AE] text-white font-bold' : 'text-gray-600 hover:text-black'
+                          className={`px-2.5 py-1 rounded-lg font-medium transition-colors cursor-pointer ${
+                            feedbackFilter === 'hide_rejected' ? 'bg-[#425D9A] text-white' : 'text-[#5C6573] hover:text-[#1E2D4D]'
                           }`}
                         >
                           {t("Hide Rejected")}
@@ -1003,13 +1065,14 @@ function EventDetailContent({ slug }: { slug: string }) {
                   {personalMedia.length > 0 && (
                     <button
                       onClick={selectAllVisible}
-                      className="px-3 py-1 bg-white border border-[#223751]/20 hover:bg-gray-50 rounded text-xs font-mono text-[#223751] transition-colors flex items-center gap-1.5"
+                      className="px-3.5 py-1.5 bg-white border border-[#2B2B2B]/12 hover:bg-[#FAF7F0] rounded-xl text-xs font-semibold text-[#1E2D4D] transition-colors flex items-center gap-1.5 cursor-pointer"
                     >
-                      <CheckSquare size={13} className="text-[#5076AE]" />
+                      <CheckSquare size={13} className="text-[#425D9A]" />
                       <span>{personalMedia.every((m) => selectedIds.includes(m.id)) ? t("Deselect all") : t("Select all")}</span>
                     </button>
                   )}
                 </div>
+
                 <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
                   {personalMedia
                     .filter((m) => {
@@ -1018,89 +1081,90 @@ function EventDetailContent({ slug }: { slug: string }) {
                       return true;
                     })
                     .map((m) => {
-                    const isSelected = selectedIds.includes(m.id);
-                    return (
-                      <div
-                        key={m.id}
-                        role="button" tabIndex={0} aria-label={t('Open photo')}
-                        onKeyDown={(event) => { if(event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setSelectedMedia(m); } }}
-                        onClick={() => setSelectedMedia(m)}
-                        className={`group relative bg-white rounded-xl overflow-hidden border-2 cursor-pointer shadow-[2px_2px_0_#233958] hover:shadow-[4px_4px_0_#233958] transition-all aspect-square ${
-                          isSelected ? 'ring-3 ring-[#FFCF36] border-[#233958]' : 'border-[#233958]'
-                        } ${m.userFeedback === 'REJECTED' ? 'opacity-60' : ''}`}
-                      >
-                        <img
-                          src={`${API_BASE}${m.thumbnailUrl}`}
-                          alt="Matched Moment"
-                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                          loading="lazy"
-                        />
-
-                        {/* Top Left: Multi-select Checkbox */}
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            toggleSelectMedia(m.id);
+                      const isSelected = selectedIds.includes(m.id);
+                      return (
+                        <div
+                          key={m.id}
+                          role="button"
+                          tabIndex={0}
+                          aria-label={t('Open photo')}
+                          onKeyDown={(evt) => {
+                            if (evt.key === 'Enter' || evt.key === ' ') {
+                              evt.preventDefault();
+                              setSelectedMedia(m);
+                            }
                           }}
-                          className="absolute top-2 left-2 z-10 p-1.5 rounded bg-black/40 hover:bg-black/70 text-white backdrop-blur-xs transition-colors"
-                          title={isSelected ? t("Deselect") : t("Select")}
+                          onClick={() => setSelectedMedia(m)}
+                          className={`group relative bg-white rounded-2xl overflow-hidden border cursor-pointer shadow-xs hover:shadow-md hover:-translate-y-0.5 transition-all aspect-square ${
+                            isSelected ? 'ring-2 ring-[#425D9A] border-[#425D9A]' : 'border-[#2B2B2B]/10'
+                          } ${m.userFeedback === 'REJECTED' ? 'opacity-55' : ''}`}
                         >
-                          {isSelected ? (
-                            <CheckSquare size={16} className="text-[#5076AE] bg-white rounded-xs" />
-                          ) : (
-                            <Square size={16} className="text-white opacity-90" />
-                          )}
-                        </button>
+                          <img
+                            src={`${API_BASE}${m.thumbnailUrl}`}
+                            alt="Matched Moment"
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                            loading="lazy"
+                          />
 
-                        {/* Top Left Next to Checkbox: Feedback Badge */}
-                        {m.userFeedback === 'CONFIRMED' && (
-                          <div className="absolute top-2 left-10 z-10 px-1.5 py-0.5 rounded bg-emerald-700/95 text-white text-[9px] font-mono flex items-center gap-1 backdrop-blur-xs shadow-xs">
-                            <Check size={10} className="stroke-[3]" />
-                            <span>{t("Confirmed Match")}</span>
-                          </div>
-                        )}
-                        {m.userFeedback === 'REJECTED' && (
-                          <div className="absolute top-2 left-10 z-10 px-1.5 py-0.5 rounded bg-rose-700/95 text-white text-[9px] font-mono flex items-center gap-1 backdrop-blur-xs shadow-xs">
-                            <X size={10} className="stroke-[3]" />
-                            <span>{t("Match Rejected")}</span>
-                          </div>
-                        )}
-
-                        {/* Top Right: Favorite Button */}
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleToggleFavorite(m);
-                          }}
-                          className="absolute top-2 right-2 z-10 p-1.5 rounded bg-black/40 hover:bg-black/70 text-white backdrop-blur-xs transition-colors"
-                          title={m.isFavorited ? t("Remove from favorites") : t("Add to favorites")}
-                        >
-                          <Heart size={15} className={m.isFavorited ? 'fill-rose-500 text-rose-500' : 'text-white'} />
-                        </button>
-
-                        {/* Bottom Left: Similarity Score Pill */}
-                        {(typeof m.similarityScore === 'number' || typeof m.confidenceScore === 'number') && (
-                          <div
-                            className="absolute bottom-2 left-2 px-2 py-0.5 bg-[#233958]/90 border border-white/20 text-white text-[10px] font-mono rounded backdrop-blur-xs shadow-xs flex items-center gap-1"
-                            title={language === 'id' ? 'Tingkat kemiripan visual, bukan verifikasi identitas mutlak' : 'Visual similarity score, not identity verification'}
+                          <button
+                            aria-label={isSelected ? t("Deselect") : t("Select")}
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleSelectMedia(m.id);
+                            }}
+                            className="cam-icon-button !min-w-[34px] !min-h-[34px] w-[34px] h-[34px] absolute top-2.5 left-2.5 z-10 rounded-lg bg-black/45 hover:bg-black/70 text-white backdrop-blur-xs transition-colors"
+                            title={isSelected ? t("Deselect") : t("Select")}
                           >
-                            <span>{language === 'id' ? `Kemiripan ${m.similarityScore ?? m.confidenceScore}%` : `${m.similarityScore ?? m.confidenceScore}% similarity`}</span>
-                          </div>
-                        )}
-                        {m.type === 'VIDEO' && (
-                          <div className="absolute bottom-2 right-2 w-7 h-7 rounded-full bg-black/60 text-white flex items-center justify-center">
-                            <Play size={12} fill="white" />
-                          </div>
-                        )}
-                        <div className="absolute inset-0 bg-black/0 group-hover:bg-black/20 transition-colors flex items-center justify-center opacity-0 group-hover:opacity-100">
-                          <span className="px-3 py-1 bg-white/95 text-[#223751] rounded text-xs font-mono uppercase tracking-wider shadow">
-                            {t("View details")}</span>
+                            {isSelected ? (
+                              <CheckSquare size={15} className="text-[#FFD100]" />
+                            ) : (
+                              <Square size={15} className="text-white opacity-90" />
+                            )}
+                          </button>
+
+                          {m.userFeedback === 'CONFIRMED' && (
+                            <div className="absolute top-2.5 left-12 z-10 px-2 py-0.5 rounded-md bg-emerald-600/95 text-white text-[10px] font-semibold flex items-center gap-1 shadow-xs">
+                              <Check size={10} className="stroke-[3]" />
+                              <span>{t("Confirmed Match")}</span>
+                            </div>
+                          )}
+                          {m.userFeedback === 'REJECTED' && (
+                            <div className="absolute top-2.5 left-12 z-10 px-2 py-0.5 rounded-md bg-[#D12730]/95 text-white text-[10px] font-semibold flex items-center gap-1 shadow-xs">
+                              <X size={10} className="stroke-[3]" />
+                              <span>{t("Match Rejected")}</span>
+                            </div>
+                          )}
+
+                          <button
+                            aria-label={m.isFavorited ? t("Remove from favorites") : t("Add to favorites")}
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleToggleFavorite(m);
+                            }}
+                            className="cam-icon-button !min-w-[34px] !min-h-[34px] w-[34px] h-[34px] absolute top-2.5 right-2.5 z-10 rounded-lg bg-black/45 hover:bg-black/70 text-white backdrop-blur-xs transition-colors"
+                            title={m.isFavorited ? t("Remove from favorites") : t("Add to favorites")}
+                          >
+                            <Heart size={15} className={m.isFavorited ? 'fill-rose-500 text-rose-500' : 'text-white'} />
+                          </button>
+
+                          {(typeof m.similarityScore === 'number' || typeof m.confidenceScore === 'number') && (
+                            <div
+                              className="absolute bottom-2.5 left-2.5 px-2.5 py-1 bg-[#1E2D4D]/85 text-white text-[10px] font-semibold rounded-lg backdrop-blur-xs"
+                              title={language === 'id' ? 'Tingkat kemiripan visual' : 'Visual similarity score'}
+                            >
+                              {language === 'id' ? `Mirip ${m.similarityScore ?? m.confidenceScore}%` : `${m.similarityScore ?? m.confidenceScore}% match`}
+                            </div>
+                          )}
+                          {m.type === 'VIDEO' && (
+                            <div className="absolute bottom-2.5 right-2.5 w-8 h-8 rounded-full bg-black/60 text-white flex items-center justify-center backdrop-blur-xs">
+                              <Play size={13} fill="white" />
+                            </div>
+                          )}
                         </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
                 </div>
               </div>
             )}
@@ -1111,44 +1175,54 @@ function EventDetailContent({ slug }: { slug: string }) {
         {activeTab === 'all' && (
           <div>
             {allMediaLoading ? (
-              <div className="text-center py-20">
-                <div className="w-10 h-10 border-4 border-[#5076AE] border-t-transparent rounded-full animate-spin mx-auto mb-3" />
-                <p className="text-xs font-mono uppercase tracking-wider text-gray-500">{t("Loading the gallery…")}</p>
-              </div>
+              <StudioLoader variant="section" compact label={t("Loading the gallery…")} />
             ) : allMedia.length === 0 ? (
-              <div className="bg-white rounded-3xl border-2 sm:border-3 border-[#233958] p-12 text-center max-w-xl mx-auto shadow-[6px_6px_0_#233958]">
-                <div className="w-16 h-16 rounded-2xl bg-[#FFCF36] border-2 border-[#233958] text-[#233958] flex items-center justify-center mx-auto mb-4 shadow-[3px_3px_0_#233958]">
-                  <Camera size={28} />
+              <div className="bg-white rounded-3xl border border-[#2B2B2B]/10 p-10 text-center max-w-xl mx-auto shadow-[0_14px_34px_-20px_rgba(24,34,52,0.12)]">
+                <div className="w-14 h-14 rounded-2xl bg-[#FAF7F0] text-[#425D9A] flex items-center justify-center mx-auto mb-4">
+                  <Camera size={26} />
                 </div>
-                <h3 className="text-xl font-black mb-2 text-[#233958]">{t("The memories are on their way")}</h3>
-                <p className="text-xs font-bold text-[#233958]/70 font-sans">
-                  {t("The photographer has not uploaded photos or videos for this event yet.")}</p>
+                <h2 className="font-display text-xl font-extrabold mb-2 text-[#1E2D4D]">
+                  {t("The memories are on their way")}
+                </h2>
+                <p className="text-sm text-[#5C6573]">
+                  {t("The photographer has not uploaded photos or videos for this event yet.")}
+                </p>
               </div>
             ) : (
               <div>
-                <div className="mb-4 text-xs font-mono text-gray-600 flex items-center justify-between">
-                  <span>{t("Showing")}{" "}<strong>{allMedia.length}</strong> {" "}{t("event items")}</span>
+                <div className="mb-4 text-xs text-[#5C6573] flex items-center justify-between">
+                  <span>
+                    {t("Showing")} <strong className="text-[#1E2D4D]">{allMedia.length}</strong> {t("event items")}
+                  </span>
                   {allMedia.length > 0 && (
                     <button
                       onClick={selectAllVisible}
-                      className="px-3 py-1 bg-white border border-[#223751]/20 hover:bg-gray-50 rounded text-xs font-mono text-[#223751] transition-colors flex items-center gap-1.5"
+                      className="px-3.5 py-1.5 bg-white border border-[#2B2B2B]/12 hover:bg-[#FAF7F0] rounded-xl text-xs font-semibold text-[#1E2D4D] transition-colors flex items-center gap-1.5 cursor-pointer"
                     >
-                      <CheckSquare size={13} className="text-[#5076AE]" />
+                      <CheckSquare size={13} className="text-[#425D9A]" />
                       <span>{allMedia.every((m) => selectedIds.includes(m.id)) ? t("Deselect all") : t("Select all")}</span>
                     </button>
                   )}
                 </div>
+
                 <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
                   {allMedia.map((m) => {
                     const isSelected = selectedIds.includes(m.id);
                     return (
                       <div
                         key={m.id}
-                        role="button" tabIndex={0} aria-label={t('Open photo')}
-                        onKeyDown={(event) => { if(event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setSelectedMedia(m); } }}
+                        role="button"
+                        tabIndex={0}
+                        aria-label={t('Open photo')}
+                        onKeyDown={(evt) => {
+                          if (evt.key === 'Enter' || evt.key === ' ') {
+                            evt.preventDefault();
+                            setSelectedMedia(m);
+                          }
+                        }}
                         onClick={() => setSelectedMedia(m)}
-                        className={`group relative bg-white rounded-xl overflow-hidden border-2 cursor-pointer shadow-[2px_2px_0_#233958] hover:shadow-[4px_4px_0_#233958] transition-all aspect-square ${
-                          isSelected ? 'ring-3 ring-[#FFCF36] border-[#233958]' : 'border-[#233958]'
+                        className={`group relative bg-white rounded-2xl overflow-hidden border cursor-pointer shadow-xs hover:shadow-md hover:-translate-y-0.5 transition-all aspect-square ${
+                          isSelected ? 'ring-2 ring-[#425D9A] border-[#425D9A]' : 'border-[#2B2B2B]/10'
                         }`}
                       >
                         <img
@@ -1158,64 +1232,59 @@ function EventDetailContent({ slug }: { slug: string }) {
                           loading="lazy"
                         />
 
-                        {/* Top Left: Multi-select Checkbox */}
                         <button
+                          aria-label={isSelected ? t("Deselect") : t("Select")}
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
                             toggleSelectMedia(m.id);
                           }}
-                          className="absolute top-2 left-2 z-10 p-1.5 rounded bg-black/40 hover:bg-black/70 text-white backdrop-blur-xs transition-colors"
+                          className="cam-icon-button !min-w-[34px] !min-h-[34px] w-[34px] h-[34px] absolute top-2.5 left-2.5 z-10 rounded-lg bg-black/45 hover:bg-black/70 text-white backdrop-blur-xs transition-colors"
                           title={isSelected ? t("Deselect") : t("Select")}
                         >
                           {isSelected ? (
-                            <CheckSquare size={16} className="text-[#5076AE] bg-white rounded-xs" />
+                            <CheckSquare size={15} className="text-[#FFD100]" />
                           ) : (
-                            <Square size={16} className="text-white opacity-90" />
+                            <Square size={15} className="text-white opacity-90" />
                           )}
                         </button>
 
-                        {/* Top Right: Favorite Button */}
                         <button
+                          aria-label={m.isFavorited ? t("Remove from favorites") : t("Add to favorites")}
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
                             handleToggleFavorite(m);
                           }}
-                          className="absolute top-2 right-2 z-10 p-1.5 rounded bg-black/40 hover:bg-black/70 text-white backdrop-blur-xs transition-colors"
+                          className="cam-icon-button !min-w-[34px] !min-h-[34px] w-[34px] h-[34px] absolute top-2.5 right-2.5 z-10 rounded-lg bg-black/45 hover:bg-black/70 text-white backdrop-blur-xs transition-colors"
                           title={m.isFavorited ? t("Remove from favorites") : t("Add to favorites")}
                         >
                           <Heart size={15} className={m.isFavorited ? 'fill-rose-500 text-rose-500' : 'text-white'} />
                         </button>
 
                         {m.type === 'VIDEO' && (
-                          <div className="absolute bottom-2 right-2 w-7 h-7 rounded-full bg-black/60 text-white flex items-center justify-center">
-                            <Play size={12} fill="white" />
+                          <div className="absolute bottom-2.5 right-2.5 w-8 h-8 rounded-full bg-black/60 text-white flex items-center justify-center backdrop-blur-xs">
+                            <Play size={13} fill="white" />
                           </div>
                         )}
-                        <div className="absolute inset-0 bg-black/0 group-hover:bg-black/20 transition-colors flex items-center justify-center opacity-0 group-hover:opacity-100">
-                          <span className="px-3 py-1 bg-white/95 text-[#223751] rounded text-xs font-mono uppercase tracking-wider shadow">
-                            {t("View photo")}</span>
-                        </div>
                       </div>
                     );
                   })}
                 </div>
 
-                {/* Server-Side Pagination Bar for Event Media */}
                 {allMediaTotalPages > 1 && (
-                  <div className="mt-10 pt-6 border-t border-[#223751]/10 flex flex-col sm:flex-row items-center justify-between gap-4">
-                    <span className="text-xs font-mono text-gray-500">
+                  <div className="mt-8 bg-white rounded-2xl border border-[#2B2B2B]/10 p-4 flex flex-col sm:flex-row items-center justify-between gap-4">
+                    <span className="text-xs text-[#5C6573]">
                       {language === 'id'
-                        ? `Menampilkan halaman ${allMediaPage} dari ${allMediaTotalPages} (${allMediaTotal} foto & video)`
-                        : `Showing page ${allMediaPage} of ${allMediaTotalPages} (${allMediaTotal} photos & videos)`}
+                        ? `Halaman ${allMediaPage} dari ${allMediaTotalPages} (${allMediaTotal} item)`
+                        : `Page ${allMediaPage} of ${allMediaTotalPages} (${allMediaTotal} items)`}
                     </span>
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
                         onClick={() => setAllMediaPage((p) => Math.max(1, p - 1))}
                         disabled={allMediaPage <= 1}
-                        className="flex items-center gap-1 px-3 py-1.5 rounded border border-gray-300 text-xs font-mono uppercase bg-white text-[#223751] hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                        className="flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#2B2B2B]/12 text-xs font-semibold bg-white text-[#2B2B2B] hover:bg-[#FAF7F0] disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
                       >
                         <ChevronLeft size={14} />
                         <span>{language === 'id' ? 'Sebelumnya' : 'Previous'}</span>
@@ -1229,10 +1298,10 @@ function EventDetailContent({ slug }: { slug: string }) {
                               key={pNum}
                               type="button"
                               onClick={() => setAllMediaPage(pNum)}
-                              className={`w-8 h-8 rounded text-xs font-mono font-bold transition-all ${
+                              className={`w-8 h-8 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                                 pNum === allMediaPage
-                                  ? 'bg-[#223751] text-white shadow-sm'
-                                  : 'bg-white text-gray-600 hover:bg-gray-100 border border-gray-200'
+                                  ? 'bg-[#425D9A] text-white'
+                                  : 'bg-white text-[#5C6573] hover:bg-[#FAF7F0] border border-[#2B2B2B]/10'
                               }`}
                             >
                               {pNum}
@@ -1244,7 +1313,7 @@ function EventDetailContent({ slug }: { slug: string }) {
                         type="button"
                         onClick={() => setAllMediaPage((p) => Math.min(allMediaTotalPages, p + 1))}
                         disabled={allMediaPage >= allMediaTotalPages}
-                        className="flex items-center gap-1 px-3 py-1.5 rounded border border-gray-300 text-xs font-mono uppercase bg-white text-[#223751] hover:bg-gray-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                        className="flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#2B2B2B]/12 text-xs font-semibold bg-white text-[#2B2B2B] hover:bg-[#FAF7F0] disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
                       >
                         <span>{language === 'id' ? 'Selanjutnya' : 'Next'}</span>
                         <ChevronRight size={14} />
@@ -1256,148 +1325,158 @@ function EventDetailContent({ slug }: { slug: string }) {
             )}
           </div>
         )}
-      </div>
+      </main>
 
       {/* Lightbox / Preview Modal */}
       {selectedMedia && (
         <div
-          className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-4 sm:p-6"
+          className="fixed inset-0 z-50 bg-[#121C30]/90 backdrop-blur-md flex items-center justify-center p-4 sm:p-6"
           onClick={() => setSelectedMedia(null)}
         >
           <div
-            className="relative max-w-4xl max-h-[90vh] bg-[#223751] rounded-lg overflow-hidden border border-white/20 shadow-2xl flex flex-col"
+            className="relative max-w-4xl w-full max-h-[90vh] bg-[#1A2744] rounded-2xl overflow-hidden border border-white/15 shadow-2xl flex flex-col"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="p-3 border-b border-white/10 flex items-center justify-between text-white text-xs font-mono">
-              <span className="flex items-center gap-2">
-                <span>{t("Media #")}{selectedMedia.id}</span>
+            <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between text-white text-xs gap-3">
+              <span className="flex items-center gap-2 font-medium flex-wrap">
+                <span className="font-mono text-white/80">#{selectedMedia.id}</span>
                 {(typeof selectedMedia.similarityScore === 'number' || typeof selectedMedia.confidenceScore === 'number') && (
-                  <span
-                    className="px-2 py-0.5 bg-[#5076AE] rounded text-[10px] font-mono"
-                    title={t("Visual similarity score, not identity verification")}
-                  >
-                    {selectedMedia.similarityScore ?? selectedMedia.confidenceScore}{t("% similarity")}
+                  <span className="px-2 py-0.5 bg-[#425D9A] rounded-md text-[11px] font-semibold">
+                    {selectedMedia.similarityScore ?? selectedMedia.confidenceScore}%
+                  </span>
+                )}
+                {selectedMedia.driveUrl && (
+                  <span className="px-2 py-0.5 bg-emerald-600/90 text-white rounded-md text-[10px] font-mono font-bold inline-flex items-center gap-1">
+                    <HardDrive size={11} />
+                    <span>GOOGLE DRIVE HD</span>
                   </span>
                 )}
               </span>
-              <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
-                {/* Feedback action buttons inside modal */}
-                <div className="flex items-center gap-1 bg-black/40 px-2 py-1 rounded">
-                  <button
-                    onClick={() => handleFeedback(selectedMedia.id, 'CONFIRMED')}
-                    className={`px-2 py-0.5 rounded text-[11px] font-mono flex items-center gap-1 transition-colors ${
-                      selectedMedia.userFeedback === 'CONFIRMED'
-                        ? 'bg-emerald-600 text-white font-bold'
-                        : 'bg-white/10 hover:bg-white/20 text-gray-200'
-                    }`}
-                    title={t("Confirm this photo is me")}
-                  >
-                    <Check size={11} />
-                    <span>{t("This is me")}</span>
-                  </button>
-                  <button
-                    onClick={() => handleFeedback(selectedMedia.id, 'REJECTED')}
-                    className={`px-2 py-0.5 rounded text-[11px] font-mono flex items-center gap-1 transition-colors ${
-                      selectedMedia.userFeedback === 'REJECTED'
-                        ? 'bg-rose-700 text-white font-bold'
-                        : 'bg-white/10 hover:bg-white/20 text-gray-200'
-                    }`}
-                    title={t("This photo is not me")}
-                  >
-                    <X size={11} />
-                    <span>{t("Not me")}</span>
-                  </button>
-                  {selectedMedia.userFeedback && (
-                    <button
-                      onClick={() => handleClearFeedback(selectedMedia.id)}
-                      className="text-[10px] text-gray-400 hover:text-white underline ml-1"
-                    >
-                      {t("Undo Feedback")}
-                    </button>
-                  )}
-                </div>
+              <div className="flex items-center gap-2 flex-wrap">
                 <button
                   onClick={() => handleToggleFavorite(selectedMedia)}
-                  className="px-3 py-1 bg-white/10 hover:bg-white/20 rounded flex items-center gap-1.5 transition-colors"
-                  title={selectedMedia.isFavorited ? t("Remove from favorites") : t("Add to favorites")}
+                  className="px-3 py-1.5 bg-white/10 hover:bg-white/20 rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer"
                 >
                   <Heart size={13} className={selectedMedia.isFavorited ? 'fill-rose-500 text-rose-500' : 'text-white'} />
                   <span>{selectedMedia.isFavorited ? t("Favorited") : t("Favorite")}</span>
                 </button>
-                <a
-                  href={`${API_BASE}${selectedMedia.previewUrl}`}
-                  download={`cam-moment-${selectedMedia.id}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  onClick={() => recordEventMetric(slug, 'DOWNLOAD', accessKey)}
-                  className="px-3 py-1 bg-white/10 hover:bg-white/20 rounded flex items-center gap-1.5 transition-colors"
-                >
-                  <Download size={13} />
-                  <span>{t("Download")}</span>
-                </a>
+                {selectedMedia.driveUrl ? (
+                  <>
+                    <a
+                      href={selectedMedia.driveUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      onClick={() => recordEventMetric(slug, 'DOWNLOAD', accessKey)}
+                      className="px-3 py-1.5 bg-[#FFD100] hover:bg-[#F2C600] text-[#1E2D4D] font-bold rounded-lg flex items-center gap-1.5 transition-colors"
+                      title={language === 'id' ? 'Buka foto resolusi penuh di Google Drive' : 'Open full-resolution photo on Google Drive'}
+                    >
+                      <ExternalLink size={13} />
+                      <span>{language === 'id' ? 'Full Size (Drive)' : 'Full Size (Drive)'}</span>
+                    </a>
+                    <a
+                      href={selectedMedia.driveDownloadUrl || getMediaOriginalDownloadUrl(selectedMedia.id, accessKey)}
+                      target="_blank"
+                      rel="noreferrer"
+                      onClick={() => recordEventMetric(slug, 'DOWNLOAD', accessKey)}
+                      className="px-2.5 py-1.5 bg-white/10 hover:bg-white/20 text-white font-semibold rounded-lg flex items-center gap-1 transition-colors"
+                      title={language === 'id' ? 'Unduh langsung file resolusi asli' : 'Direct download full-resolution file'}
+                    >
+                      <Download size={12} />
+                      <span>{language === 'id' ? 'Unduh HD' : 'Download HD'}</span>
+                    </a>
+                  </>
+                ) : (
+                  <a
+                    href={getMediaOriginalDownloadUrl(selectedMedia.id, accessKey)}
+                    onClick={() => recordEventMetric(slug, 'DOWNLOAD', accessKey)}
+                    className="px-3 py-1.5 bg-[#FFD100] hover:bg-[#F2C600] text-[#1E2D4D] font-bold rounded-lg flex items-center gap-1.5 transition-colors"
+                    title={language === 'id' ? 'Unduh foto resolusi asli (Full Size)' : 'Download original full-resolution photo'}
+                  >
+                    <Download size={13} />
+                    <span>{language === 'id' ? 'Unduh Full-Size' : 'Download Full-Size'}</span>
+                  </a>
+                )}
                 <button
                   onClick={() => setSelectedMedia(null)}
-                  className="px-2 py-1 text-gray-400 hover:text-white text-sm"
+                  aria-label="Close"
+                  className="w-8 h-8 rounded-lg bg-white/10 hover:bg-white/20 text-white flex items-center justify-center cursor-pointer"
                 >
-                  ✕
+                  <X size={15} />
                 </button>
               </div>
             </div>
 
-            <div className="flex-1 overflow-auto flex items-center justify-center p-2 bg-black/50">
+            <div className="flex-1 overflow-auto flex items-center justify-center p-3 bg-black/45">
               {selectedMedia.type === 'VIDEO' ? (
-                <video
-                  src={`${API_BASE}${selectedMedia.previewUrl}`}
-                  controls
-                  autoPlay
-                  className="max-h-[75vh] w-auto max-w-full rounded"
-                />
+                selectedMedia.driveFileId && selectedMedia.originalPrunedAt ? (
+                  <iframe
+                    src={`https://drive.google.com/file/d/${encodeURIComponent(selectedMedia.driveFileId)}/preview`}
+                    title={`Video ${selectedMedia.id}`}
+                    className="w-full h-[64vh] max-h-[72vh] rounded-xl border-0 bg-black"
+                    allow="autoplay; fullscreen"
+                    allowFullScreen
+                  />
+                ) : (
+                  <video
+                    src={`${API_BASE}${selectedMedia.previewUrl}`}
+                    controls
+                    autoPlay
+                    className="max-h-[72vh] w-auto max-w-full rounded-xl"
+                  />
+                )
               ) : (
                 <img
                   src={`${API_BASE}${selectedMedia.previewUrl}`}
                   alt="Preview"
-                  className="max-h-[75vh] w-auto max-w-full object-contain rounded"
+                  className="max-h-[72vh] w-auto max-w-full object-contain rounded-xl"
                 />
               )}
             </div>
 
-            {/* Candidate Match Feedback & Video Timestamps Bar */}
-            <div className="p-3 bg-[#192739] border-t border-white/10 text-white text-xs font-mono flex flex-wrap items-center justify-between gap-3">
+            <div className="px-4 py-3 bg-[#152038] border-t border-white/10 text-white text-xs flex flex-wrap items-center justify-between gap-3">
               {activeTab === 'personal' ? (
-                <div className="flex items-center gap-2">
-                  <span className="text-gray-300 font-bold">{language === 'id' ? 'Apakah ini Anda?' : 'Is this you?'}</span>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-white/75 font-medium">{language === 'id' ? 'Apakah ini Anda?' : 'Is this you?'}</span>
                   <button
                     type="button"
                     onClick={() => handleFeedback(selectedMedia.id, 'CONFIRMED')}
-                    className={`px-3 py-1 rounded-lg text-xs font-bold flex items-center gap-1 transition-all ${
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer ${
                       selectedMedia.userFeedback === 'CONFIRMED'
-                        ? 'bg-emerald-500 text-white shadow-xs'
+                        ? 'bg-emerald-600 text-white'
                         : 'bg-white/10 hover:bg-white/20 text-white'
                     }`}
                   >
-                    <Check size={12} className="stroke-[3]" />
+                    <Check size={12} />
                     <span>{language === 'id' ? 'Ini Saya' : 'Yes, That’s Me'}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => handleFeedback(selectedMedia.id, 'REJECTED')}
-                    className={`px-3 py-1 rounded-lg text-xs font-bold flex items-center gap-1 transition-all ${
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer ${
                       selectedMedia.userFeedback === 'REJECTED'
-                        ? 'bg-rose-500 text-white shadow-xs'
+                        ? 'bg-[#D12730] text-white'
                         : 'bg-white/10 hover:bg-white/20 text-white'
                     }`}
                   >
-                    <X size={12} className="stroke-[3]" />
+                    <X size={12} />
                     <span>{language === 'id' ? 'Bukan Saya' : 'Not Me'}</span>
                   </button>
+                  {selectedMedia.userFeedback && (
+                    <button
+                      onClick={() => handleClearFeedback(selectedMedia.id)}
+                      className="text-xs text-white/60 hover:text-white underline ml-1 cursor-pointer"
+                    >
+                      {t("Undo Feedback")}
+                    </button>
+                  )}
                 </div>
               ) : <div />}
 
               {selectedMedia.videoTimestamps && selectedMedia.videoTimestamps.length > 0 && (
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-gray-400">{t("Your moments in this video:")}</span>
+                  <span className="text-white/65">{t("Your moments in this video:")}</span>
                   {selectedMedia.videoTimestamps.map((ts) => (
-                    <span key={ts} className="px-2 py-0.5 bg-white/10 rounded">
+                    <span key={ts} className="px-2 py-0.5 bg-white/10 rounded-md font-mono">
                       {formatTimestamp(ts)}
                     </span>
                   ))}
@@ -1410,9 +1489,9 @@ function EventDetailContent({ slug }: { slug: string }) {
 
       {/* Floating Selection Bar */}
       {selectedIds.length > 0 && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 bg-[#223751] text-white px-5 py-3 rounded-full shadow-2xl flex items-center gap-3 sm:gap-4 text-xs font-mono border border-white/20 backdrop-blur-md animate-in fade-in slide-in-from-bottom-4 duration-200">
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 bg-[#1E2D4D] text-white px-5 py-3 rounded-2xl shadow-2xl flex items-center gap-3 sm:gap-4 text-xs border border-white/15 backdrop-blur-md">
           <div className="flex items-center gap-1.5 font-bold">
-            <CheckSquare size={16} className="text-[#5076AE]" />
+            <CheckSquare size={15} className="text-[#FFD100]" />
             <span>{selectedIds.length} {t("selected")}</span>
           </div>
 
@@ -1420,7 +1499,7 @@ function EventDetailContent({ slug }: { slug: string }) {
 
           <button
             onClick={handleDownloadZip}
-            className="px-3 py-1.5 bg-[#5076AE] hover:bg-[#3d5e8f] text-white rounded-full font-bold uppercase tracking-wider flex items-center gap-1.5 transition-all shadow-xs"
+            className="px-3.5 py-1.5 bg-[#FFD100] hover:bg-[#F2C600] text-[#1E2D4D] rounded-xl font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
           >
             <Archive size={14} />
             <span>{t("Download ZIP")}</span>
@@ -1428,7 +1507,7 @@ function EventDetailContent({ slug }: { slug: string }) {
 
           <button
             onClick={handleFavoriteAllSelected}
-            className="px-3 py-1.5 bg-white/10 hover:bg-white/20 text-white rounded-full flex items-center gap-1.5 transition-colors"
+            className="px-3 py-1.5 bg-white/10 hover:bg-white/20 text-white rounded-xl font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
             title={t("Add selected to favorites")}
           >
             <Heart size={14} className="fill-rose-500 text-rose-500" />
@@ -1436,8 +1515,10 @@ function EventDetailContent({ slug }: { slug: string }) {
           </button>
 
           <button
+            type="button"
+            aria-label={t("Clear selection")}
             onClick={() => setSelectedIds([])}
-            className="p-1 text-gray-400 hover:text-white transition-colors"
+            className="cam-icon-button !min-w-[32px] !min-h-[32px] w-8 h-8 text-white/70 hover:text-white transition-colors"
             title={t("Clear selection")}
           >
             <X size={16} />
@@ -1447,29 +1528,29 @@ function EventDetailContent({ slug }: { slug: string }) {
 
       {/* Background Export Progress Modal */}
       {exportModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl border border-[#223751]/15 max-w-md w-full p-6 shadow-2xl relative text-[#223751]">
-            <h3 className="text-xl font-serif font-light mb-1">{t("Generating ZIP Archive")}</h3>
-            <p className="text-xs text-gray-500 mb-5 font-sans">
+        <div className="fixed inset-0 z-50 bg-[#121C30]/70 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-[#2B2B2B]/10 max-w-md w-full p-6 shadow-2xl relative text-[#2B2B2B]">
+            <h3 className="font-display text-xl font-bold text-[#1E2D4D] mb-1">{t("Generating ZIP Archive")}</h3>
+            <p className="text-xs text-[#5C6573] mb-5">
               {t("Packaging")} {exportJob?.totalItems || selectedIds.length} {t("photos without buffering full files in memory.")}
             </p>
 
             {exportError ? (
-              <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded mb-4 font-mono">
+              <div className="p-3.5 bg-red-50 border border-red-200 text-red-700 text-xs rounded-xl mb-4">
                 {exportError}
               </div>
             ) : exportJob?.status === 'READY' ? (
               <div className="text-center py-4 space-y-3">
-                <div className="w-12 h-12 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto">
+                <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-600 flex items-center justify-center mx-auto">
                   <Archive size={24} />
                 </div>
                 <div className="text-sm font-bold text-emerald-800">{t("Your ZIP archive is ready!")}</div>
-                <p className="text-xs text-gray-500">{t("Download started automatically. You can also re-download below.")}</p>
+                <p className="text-xs text-[#5C6573]">{t("Download started automatically. You can also re-download below.")}</p>
                 {exportJob.downloadUrl && (
                   <a
                     href={`${API_BASE}${exportJob.downloadUrl}${getAuthToken() ? `?token=${encodeURIComponent(getAuthToken()!)}` : ''}`}
                     download
-                    className="inline-flex items-center gap-2 px-5 py-2 bg-[#223751] hover:bg-[#5076AE] text-white rounded text-xs font-mono uppercase tracking-wider"
+                    className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#425D9A] hover:bg-[#354C82] text-white rounded-xl text-xs font-semibold"
                   >
                     <Download size={14} />
                     <span>{t("Download ZIP")}</span>
@@ -1478,31 +1559,31 @@ function EventDetailContent({ slug }: { slug: string }) {
               </div>
             ) : (
               <div className="space-y-4 py-2">
-                <div className="flex items-center justify-between text-xs font-mono">
-                  <span className="flex items-center gap-1.5 text-gray-600">
-                    <Loader2 size={14} className="animate-spin text-[#5076AE]" />
+                <div className="flex items-center justify-between text-xs">
+                  <span className="flex items-center gap-2 text-[#5C6573] font-medium">
+                    <Loader2 size={14} className="animate-spin text-[#425D9A]" />
                     <span>{t("Processing files…")}</span>
                   </span>
-                  <span className="font-bold text-[#223751]">{exportJob?.progress || 0}%</span>
+                  <span className="font-bold text-[#1E2D4D] font-mono">{exportJob?.progress || 0}%</span>
                 </div>
-                <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
+                <div className="h-2 bg-[#F3EDE2] rounded-full overflow-hidden">
                   <div
-                    className="h-full bg-[#5076AE] transition-all duration-300 rounded-full"
+                    className="h-full bg-[#425D9A] transition-all duration-300 rounded-full"
                     style={{ width: `${exportJob?.progress || 5}%` }}
                   />
                 </div>
-                <div className="text-[11px] text-gray-400 font-mono text-center">
+                <div className="text-xs text-[#5C6573] font-mono text-center">
                   {exportJob?.processedItems || 0} / {exportJob?.totalItems || selectedIds.length} {t("files packaged")}
                 </div>
               </div>
             )}
 
-            <div className="pt-4 mt-4 border-t border-gray-100 flex items-center justify-between">
+            <div className="pt-4 mt-4 border-t border-[#2B2B2B]/8 flex items-center justify-between">
               {exportJob && exportJob.status === 'PROCESSING' ? (
                 <button
                   type="button"
                   onClick={handleCancelExport}
-                  className="px-3 py-1.5 text-rose-600 hover:bg-rose-50 rounded text-xs font-mono"
+                  className="px-3 py-1.5 text-[#D12730] hover:bg-red-50 rounded-lg text-xs font-semibold cursor-pointer"
                 >
                   {t("Cancel export")}
                 </button>
@@ -1514,7 +1595,7 @@ function EventDetailContent({ slug }: { slug: string }) {
                   setExportJob(null);
                   setExportError(null);
                 }}
-                className="px-4 py-1.5 bg-gray-100 hover:bg-gray-200 rounded text-xs font-mono text-gray-700"
+                className="px-4 py-2 bg-[#FAF7F0] hover:bg-[#F3EDE2] rounded-xl text-xs font-semibold text-[#2B2B2B] cursor-pointer"
               >
                 {t("Close")}
               </button>
@@ -1523,7 +1604,6 @@ function EventDetailContent({ slug }: { slug: string }) {
         </div>
       )}
 
-      {/* Auth Modal */}
       {showAuthModal && (
         <UserAuthModal
           isOpen={showAuthModal}
@@ -1536,38 +1616,28 @@ function EventDetailContent({ slug }: { slug: string }) {
         />
       )}
 
-      {/* Photobooth / Selfie Modal */}
       {showSelfieModal && user && (
-        <CamBoothModal
+        <SelfieModal
           isOpen={showSelfieModal}
           onClose={() => setShowSelfieModal(false)}
           user={user}
-          initialStyle={boothTemplate?.style || 'signature'}
-          initialLayout={boothTemplate?.layout || '4-cut'}
-          initialCaption={boothTemplate?.customTitle || event?.title}
-          overlayUrl={boothTemplate?.overlayUrl}
-          logoUrl={boothTemplate?.logoUrl}
-          eventPoseGuidance={boothTemplate?.poseGuidance}
+          requireProfile={personalStatus?.code === 'PROFILE_REQUIRED'}
           onSuccess={() => {
             const current = getAuthUser();
-            if (current) setUser(current);
-            recordEventMetric(slug, 'BOOTH_COMPLETE', accessKey);
+            if (current) setUser({ ...current });
+            recordEventMetric(slug, 'SEARCH_ATTEMPT', accessKey);
             setShowSelfieModal(false);
           }}
         />
       )}
-    </main>
+    </div>
   );
 }
 
 export default function EventDetailPage({ params }: PageProps) {
   const resolvedParams = use(params);
   return (
-    <Suspense fallback={
-      <div className="min-h-screen bg-[#F3F7FC] flex items-center justify-center font-mono text-xs text-[#223751]/60">
-        Loading CAM. Event…
-      </div>
-    }>
+    <Suspense fallback={<StudioLoader variant="fullscreen" label="Memuat acara…" caption="PowerPlay 3.0 · CAM." />}>
       <EventDetailContent slug={resolvedParams.slug} />
     </Suspense>
   );

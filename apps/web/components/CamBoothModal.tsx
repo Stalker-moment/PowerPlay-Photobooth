@@ -14,6 +14,7 @@ import confetti from 'canvas-confetti';
 import { uploadSelfie, updateConsent, User, startBoothSession, finalizeBoothSession, BoothFinalizeResponse } from '../lib/api';
 import { BOOTH_STYLES, BOOTH_LAYOUTS, BoothStyleId, BoothLayout, getBoothLayout, getBoothStyle, DEFAULT_POSE_GUIDANCE } from '../lib/photobooth/designs';
 import { renderPhotoStrip, PhotoCropAdjustment } from '../lib/photobooth/render';
+import { printImageViaBrowser } from '../lib/photobooth/printA5';
 import { recordLivePhotoTake, cleanupLivePhotoTakes, LivePhotoTake } from '../lib/photobooth/livePhotoRecorder';
 import { renderAnimatedStripGif, renderAnimatedStripWebm, createAnimatedStripPlayer } from '../lib/photobooth/animatedFrameRenderer';
 import BoothStylePreview from './BoothStylePreview';
@@ -517,15 +518,17 @@ export default function CamBoothModal({
     setIsPrinting(true);
     setPrintSuccessMsg(null);
     try {
+      const bridgeLayout =
+        frameType === '4-cut' ? 'strip_2x6' : frameType === 'a5-collage' ? 'paper_a5' : 'card_4r';
       const bridge = typeof window !== 'undefined' ? (window as any).kioskBridge : null;
       if (bridge?.printSilent) {
         const res = await bridge.printSilent({
           image_path: finalStripUrl,
           copies: 1,
-          layout: frameType === '4-cut' ? 'strip_2x6' : 'card_4r'
+          layout: bridgeLayout
         });
         if (res.success) {
-          setPrintSuccessMsg(t('Foto berhasil dikirim ke printer thermal!'));
+          setPrintSuccessMsg(t('Foto berhasil dikirim ke printer!'));
         } else {
           setPrintSuccessMsg(t('Gagal mengirim ke printer: ') + (res.error || ''));
         }
@@ -536,13 +539,15 @@ export default function CamBoothModal({
           body: JSON.stringify({
             image_path: finalStripUrl,
             copies: 1,
-            dry_run: true
+            layout: bridgeLayout,
+            dry_run: false
           })
         });
-        if (resp.ok) {
+        const printData = await resp.json().catch(() => ({}));
+        if (resp.ok && printData.success !== false && !printData.dry_run) {
           setPrintSuccessMsg(t('Foto berhasil dikirim ke antrean cetak!'));
         } else {
-          setPrintSuccessMsg(t('Printer bridge offline atau tidak merespons.'));
+          setPrintSuccessMsg(printData.error || t('Printer bridge offline atau tidak merespons.'));
         }
       }
     } catch {
@@ -2242,26 +2247,26 @@ export default function CamBoothModal({
 
                               {/* Slot Reorder Buttons */}
                               <div className="flex items-center gap-1 pt-1 border-t border-divider/40">
-                                <button
+                                <button aria-label={t("Move earlier")}
                                   type="button"
                                   disabled={slotIdx === 0}
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     handleMoveShot(slotIdx, 'earlier');
                                   }}
-                                  className="flex-1 py-0.5 rounded-xs bg-paper-dark hover:bg-ink hover:text-white disabled:opacity-30 disabled:pointer-events-none text-ink text-[10px] flex items-center justify-center transition-colors font-bold"
+                                  className="cam-icon-button flex-1 py-0.5 rounded-xs bg-paper-dark hover:bg-ink hover:text-white disabled:opacity-30 disabled:pointer-events-none text-ink text-[10px] flex items-center justify-center transition-colors font-bold"
                                   title={t("Move earlier")}
                                 >
                                   <ArrowLeft className="w-3 h-3" />
                                 </button>
-                                <button
+                                <button aria-label={t("Move later")}
                                   type="button"
                                   disabled={slotIdx === totalShotsRequired - 1}
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     handleMoveShot(slotIdx, 'later');
                                   }}
-                                  className="flex-1 py-0.5 rounded-xs bg-paper-dark hover:bg-ink hover:text-white disabled:opacity-30 disabled:pointer-events-none text-ink text-[10px] flex items-center justify-center transition-colors font-bold"
+                                  className="cam-icon-button flex-1 py-0.5 rounded-xs bg-paper-dark hover:bg-ink hover:text-white disabled:opacity-30 disabled:pointer-events-none text-ink text-[10px] flex items-center justify-center transition-colors font-bold"
                                   title={t("Move later")}
                                 >
                                   <ArrowRight className="w-3 h-3" />
@@ -2767,9 +2772,13 @@ export default function CamBoothModal({
                 <div className="relative p-3 bg-white rounded-md border-2 border-ink shadow-photo flex items-center justify-center">
                   <LocalQRCode
                     value={
-                      typeof window !== 'undefined'
-                        ? `${window.location.origin}${qrClaimResult.claimUrl}`
-                        : qrClaimResult.claimUrl
+                      qrClaimResult.claimUrl.startsWith('http://') || qrClaimResult.claimUrl.startsWith('https://')
+                        ? qrClaimResult.claimUrl
+                        : `${(
+                            process.env.NEXT_PUBLIC_CLIENT_VAULT_URL ||
+                            process.env.NEXT_PUBLIC_CLAIM_BASE_URL ||
+                            (typeof window !== 'undefined' ? window.location.origin : '')
+                          ).replace(/\/+$/, '')}${qrClaimResult.claimUrl}`
                     }
                     size={220}
                   />
@@ -2784,18 +2793,27 @@ export default function CamBoothModal({
                     type="text"
                     readOnly
                     value={
-                      typeof window !== 'undefined'
-                        ? `${window.location.origin}${qrClaimResult.claimUrl}`
-                        : qrClaimResult.claimUrl
+                      qrClaimResult.claimUrl.startsWith('http://') || qrClaimResult.claimUrl.startsWith('https://')
+                        ? qrClaimResult.claimUrl
+                        : `${(
+                            process.env.NEXT_PUBLIC_CLIENT_VAULT_URL ||
+                            process.env.NEXT_PUBLIC_CLAIM_BASE_URL ||
+                            (typeof window !== 'undefined' ? window.location.origin : '')
+                          ).replace(/\/+$/, '')}${qrClaimResult.claimUrl}`
                     }
                     className="flex-1 px-2.5 py-1.5 bg-paper border border-divider rounded-xs text-[11px] font-mono text-ink truncate select-all"
                   />
                   <button
                     type="button"
                     onClick={() => {
-                      const url = typeof window !== 'undefined'
-                        ? `${window.location.origin}${qrClaimResult.claimUrl}`
-                        : qrClaimResult.claimUrl;
+                      const url =
+                        qrClaimResult.claimUrl.startsWith('http://') || qrClaimResult.claimUrl.startsWith('https://')
+                          ? qrClaimResult.claimUrl
+                          : `${(
+                              process.env.NEXT_PUBLIC_CLIENT_VAULT_URL ||
+                              process.env.NEXT_PUBLIC_CLAIM_BASE_URL ||
+                              (typeof window !== 'undefined' ? window.location.origin : '')
+                            ).replace(/\/+$/, '')}${qrClaimResult.claimUrl}`;
                       navigator.clipboard.writeText(url);
                       setCopiedLink(true);
                       setTimeout(() => setCopiedLink(false), 3000);
@@ -2863,13 +2881,26 @@ export default function CamBoothModal({
                 <span className="text-vermilion font-black text-sm">{autoResetSeconds}s</span>
               </div>
 
-              <div className="flex items-center gap-2 w-full sm:w-auto">
+              <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!finalStripUrl) return;
+                    printImageViaBrowser(finalStripUrl, frameType, stripTitle || 'PowerPlay 3.0');
+                  }}
+                  className="px-4 py-2.5 rounded-xs bg-white hover:bg-paper-dark border border-divider text-ink text-xs font-bold transition-all flex items-center justify-center gap-1.5 w-full sm:w-auto shrink-0 shadow-xs"
+                  title={t("Cetak langsung ke printer biasa (A5 / desktop)")}
+                >
+                  <Printer className="w-4 h-4 text-vermilion" />
+                  <span>{frameType === 'a5-collage' ? t("Cetak A5 (Printer Biasa)") : t("Cetak Browser")}</span>
+                </button>
+
                 <button
                   type="button"
                   onClick={handleSilentPrint}
                   disabled={isPrinting}
                   className="px-4 py-2.5 rounded-xs bg-paper-dark hover:bg-ink hover:text-white border border-divider text-ink text-xs font-bold transition-all flex items-center justify-center gap-1.5 w-full sm:w-auto shrink-0 shadow-xs"
-                  title={t("Kirim ke printer thermal")}
+                  title={t("Kirim ke printer bridge / thermal")}
                 >
                   <Printer className="w-4 h-4 text-accent" />
                   <span>{isPrinting ? t("Mencetak...") : t("Cetak Fisik")}</span>

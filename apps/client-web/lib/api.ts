@@ -12,7 +12,7 @@ export interface User {
   dateOfBirth?: string | null;
   bio?: string | null;
   isEmailVerified?: boolean;
-  createdAt: string;
+  createdAt: string; 
 }
 
 export interface PaginationMeta {
@@ -42,6 +42,12 @@ export interface MediaItem {
   userFeedback?: 'CONFIRMED' | 'REJECTED' | null;
   videoTimestamps?: number[] | null;
   isFavorited?: boolean;
+  originalName?: string | null;
+  originalPrunedAt?: string | null;
+  driveFileId?: string | null;
+  driveUrl?: string | null;
+  driveDownloadUrl?: string | null;
+  driveSyncStatus?: string | null;
 }
 
 export interface StatsResponse {
@@ -201,6 +207,20 @@ export async function updateUserProfile(data: Partial<User>): Promise<User> {
   return updatedUser;
 }
 
+// Change authenticated user password
+export async function changeUserPassword(currentPassword: string, newPassword: string): Promise<{ success: boolean; message: string }> {
+  const res = await fetch(`${API_BASE}/api/auth/change-password`, {
+    method: 'POST',
+    headers: getAuthHeaders(),
+    body: JSON.stringify({ currentPassword, newPassword }),
+  });
+  const data = await res.json().catch(() => ({ error: 'Gagal mengubah kata sandi' }));
+  if (!res.ok) {
+    throw new Error(data.error || 'Gagal mengubah kata sandi');
+  }
+  return data;
+}
+
 // Get current profile (/me)
 export async function getCurrentUser(): Promise<User> {
   const res = await fetch(`${API_BASE}/api/auth/me`, {
@@ -229,6 +249,18 @@ export async function forgotPassword(email: string): Promise<{ success: boolean;
 }
 
 // Reset password with single-use token
+export async function verifyResetPasswordToken(token: string): Promise<{
+  valid: boolean;
+  maskedEmail?: string;
+  expiresAt?: string;
+  reason?: string;
+  error?: string;
+}> {
+  const res = await fetch(`${API_BASE}/api/auth/reset-password/verify?token=${encodeURIComponent(token)}`);
+  const data = await res.json().catch(() => ({ valid: false, error: 'Gagal memverifikasi tautan pemulihan.' }));
+  return data;
+}
+
 export async function resetPassword(token: string, newPassword: string): Promise<{ success: boolean; message: string }> {
   const res = await fetch(`${API_BASE}/api/auth/reset-password`, {
     method: 'POST',
@@ -363,6 +395,18 @@ export async function uploadSelfie(userId: string, imageBlob: Blob, filename = '
   const data = await res.json().catch(() => ({ error: 'Upload failed' }));
   if (!res.ok) {
     throw new Error(data.error || 'Selfie verification failed');
+  }
+  const currentUser = getAuthUser();
+  if (token && currentUser) {
+    setAuthSession({
+      token,
+      user: {
+        ...currentUser,
+        ...(data.user || {}),
+        hasScannedFace: true,
+        avatarUrl: data.user?.avatarUrl || `/api/user/${userId}/avatar?t=${Date.now()}`,
+      },
+    });
   }
   return data;
 }
@@ -772,6 +816,23 @@ export interface EventQueueResponse {
     searchable: number;
     uploaded: number;
   };
+  drive?: {
+    configured: boolean;
+    enabled: boolean;
+    authMode: 'oauth2' | 'service_account' | 'unconfigured';
+    connectedEmail: string | null;
+    rootFolderId: string | null;
+    eventDriveFolderId: string | null;
+    eventDriveFolderUrl: string | null;
+    uploaded: number;
+    pending: number;
+    uploading: number;
+    failed: number;
+    none: number;
+    skipped: number;
+    prunedCount: number;
+    bytesFreed: number;
+  };
   throughput: {
     avgPhotoSeconds: number;
     avgVideoSeconds: number;
@@ -788,9 +849,17 @@ export interface EventQueueResponse {
     type: 'PHOTO' | 'VIDEO';
     thumbnailUrl: string;
     previewUrl?: string | null;
+    originalName?: string | null;
+    originalSize?: number | null;
     aiStatus: 'PENDING' | 'PROCESSING' | 'DONE' | 'FAILED';
     aiRetries: number;
     aiError?: string | null;
+    driveSyncStatus?: 'NONE' | 'PENDING' | 'UPLOADING' | 'UPLOADED' | 'FAILED' | 'SKIPPED' | string;
+    driveUrl?: string | null;
+    driveDownloadUrl?: string | null;
+    driveSyncError?: string | null;
+    driveSyncedAt?: string | null;
+    originalPrunedAt?: string | null;
     leaseExpiresAt?: string | null;
     lockedBy?: string | null;
     createdAt: string;
@@ -903,6 +972,22 @@ export async function getOfflineKiosks(): Promise<{ items: OfflineKioskItem[]; a
   return res.json();
 }
 
+export async function listAdminUsers(params?: { q?: string; role?: string }): Promise<User[]> {
+  const qs = new URLSearchParams();
+  if (params?.q) qs.set('q', params.q);
+  if (params?.role) qs.set('role', params.role);
+  const query = qs.toString() ? `?${qs.toString()}` : '';
+  const res = await fetch(`${API_BASE}/api/auth/admin/users${query}`, {
+    headers: getAuthHeaders(),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: 'Gagal memuat daftar pengguna' }));
+    throw new Error(err.error || 'Gagal memuat daftar pengguna');
+  }
+  const data = await res.json();
+  return Array.isArray(data.users) ? data.users : [];
+}
+
 export async function updateUserRole(userId: string, role: 'ATTENDEE' | 'ORGANIZER' | 'ADMIN'): Promise<User> {
   const res = await fetch(`${API_BASE}/api/auth/role`, {
     method: 'POST',
@@ -910,13 +995,16 @@ export async function updateUserRole(userId: string, role: 'ATTENDEE' | 'ORGANIZ
     body: JSON.stringify({ userId, role }),
   });
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ error: 'Failed to switch role' }));
-    throw new Error(err.error || 'Failed to switch role');
+    const err = await res.json().catch(() => ({ error: 'Gagal mengubah peran pengguna' }));
+    throw new Error(err.error || 'Gagal mengubah peran pengguna');
   }
   const data = await res.json();
   if (data.user) {
-    const currentToken = getAuthToken() || data.token || '';
-    setAuthSession({ user: data.user, token: currentToken });
+    const current = getAuthUser();
+    if (current && current.id === data.user.id) {
+      const currentToken = data.token || getAuthToken() || '';
+      setAuthSession({ user: data.user, token: currentToken });
+    }
     return data.user;
   }
   return data;
@@ -2160,6 +2248,22 @@ export async function unlockBoothSession(
   return resolveBoothAssetUrls(await res.json());
 }
 
+export async function sendBoothSessionEmail(
+  token: string,
+  email: string
+): Promise<{ success: boolean; message: string }> {
+  const res = await fetch(`${API_BASE}/api/booth/session/${encodeURIComponent(token.trim())}/send-email`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: email.trim() }),
+  });
+  const data = await res.json().catch(() => ({ error: 'Gagal mengirim email.' }));
+  if (!res.ok) {
+    throw new Error(data.error || 'Gagal mengirim tautan ke email.');
+  }
+  return data;
+}
+
 export function getBoothSessionDownloadAllUrl(token: string): string {
   return `${API_BASE}/api/booth/session/${encodeURIComponent(token.trim())}/download-all`;
 }
@@ -2184,16 +2288,24 @@ export async function getBoothLeads(
 
 export interface BoothSettingsData {
   mode: 'MODEL_1' | 'MODEL_2';
+  activeEventSlug?: string;
   captureDuration: number;
   stylingDuration: number;
   autoBurstInterval: number;
+  livePhotoDuration?: number;
   defaultLayout: string;
   defaultStyle: string;
+  allowedLayouts?: string[] | null;
+  allowedStyles?: string[] | null;
   cameraAdapter: string;
   printerName: string | null;
   printerCopies: number;
   silentPrintEnabled: boolean;
   operatorPin?: string;
+  isPaid?: boolean;
+  price?: number;
+  paymentGateway?: string;
+  dokuMode?: string;
 }
 
 export async function getBoothSettings(): Promise<BoothSettingsData> {
@@ -2294,4 +2406,222 @@ export async function recordPrintJob(sessionId: string, copies: number = 1): Pro
   });
   if (!res.ok) throw new Error('Gagal mencatat cetak. Masuk sebagai operator yang berwenang.');
   return res.json();
+}
+
+export interface PaymentTransactionItem {
+  id: string;
+  sessionId: string;
+  eventId?: string | null;
+  orderId: string;
+  amount: number;
+  currency: string;
+  status: 'PENDING' | 'PAID' | 'EXPIRED' | 'FAILED' | 'CANCELLED';
+  provider: string;
+  providerReference?: string | null;
+  metadata?: {
+    gateway?: string;
+    channel?: string;
+    environment?: string;
+  } | null;
+  payerEmail?: string | null;
+  paidAt?: string | null;
+  expiresAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PaymentTransactionsSummary {
+  success: boolean;
+  totalRevenue: number;
+  totalTransactions: number;
+  paidCount: number;
+  transactions: PaymentTransactionItem[];
+}
+
+export async function getPaymentTransactions(): Promise<PaymentTransactionsSummary> {
+  const res = await fetch(`${API_BASE}/api/payment/transactions`, {
+    headers: getAuthHeaders(),
+  });
+  if (!res.ok) {
+    throw new Error('Gagal memuat data transaksi pembayaran');
+  }
+  return res.json();
+}
+
+export interface PaymentReadiness {
+  mode: string;
+  ready: boolean;
+  missing: string[];
+  flow?: string;
+  merchantId: string;
+  terminalId: string;
+  production: { ready: boolean; missing: string[] };
+}
+
+export async function getPaymentReadiness(): Promise<PaymentReadiness> {
+  const response = await fetch(`${API_BASE}/api/payment/readiness`, { headers: getAuthHeaders() });
+  if (!response.ok) throw new Error('Status pembayaran belum dapat diperiksa.');
+  return response.json();
+}
+
+export interface PaymentConfigResponse {
+  success: boolean;
+  isPaid: boolean;
+  price: number;
+  ready: boolean;
+  environment: 'sandbox' | 'production' | string;
+  channel: 'qris' | 'snap' | string;
+  midtransClientKey?: string | null;
+  midtransSnapJsUrl?: string;
+}
+
+export async function getPaymentConfig(): Promise<PaymentConfigResponse> {
+  const res = await fetch(`${API_BASE}/api/payment/config`);
+  if (!res.ok) {
+    throw new Error('Gagal memuat konfigurasi pembayaran');
+  }
+  return res.json();
+}
+
+export interface CheckPaymentStatusResponse {
+  success: boolean;
+  status: string;
+  provider?: string;
+  gateway?: 'DOKU' | 'MIDTRANS';
+  channel?: 'qris' | 'snap';
+  paidAt?: string;
+  amount?: number;
+  expiresAt?: string;
+}
+
+export async function checkPaymentStatus(orderId: string, sessionId: string): Promise<CheckPaymentStatusResponse> {
+  const res = await fetch(`${API_BASE}/api/payment/status/${encodeURIComponent(orderId)}`, {
+    headers: { 'X-Booth-Session': sessionId },
+  });
+  if (!res.ok) {
+    throw new Error('Gagal memeriksa status pembayaran');
+  }
+  return res.json();
+}
+
+export interface GDriveStatusSummary {
+  configured: boolean;
+  enabled: boolean;
+  authMode: 'oauth2' | 'service_account' | 'unconfigured';
+  connectedEmail?: string | null;
+  rootFolderId: string | null;
+  rootFolderUrl?: string | null;
+  clientId?: string | null;
+  hasClientSecret?: boolean;
+  hasRefreshToken?: boolean;
+  hasServiceAccount?: boolean;
+  oauthCallbackUrl?: string | null;
+  publicLink: boolean;
+  pruneOriginalPhotos: boolean;
+  pruneOriginalVideos: boolean;
+  counts: {
+    uploaded: number;
+    pending: number;
+    uploading: number;
+    failed: number;
+    skipped: number;
+    unqueuedDone: number;
+    waitingFaceDetection: number;
+  };
+  storageSaved: {
+    prunedFilesCount: number;
+    bytesFreed: number;
+  };
+}
+
+export function getMediaOriginalDownloadUrl(id: number, accessKey?: string): string {
+  const params = new URLSearchParams({ download: '1' });
+  if (accessKey) params.set('accessKey', accessKey);
+  return `${API_BASE}/api/media/original/${id}?${params.toString()}`;
+}
+
+export async function getGDriveStatus(): Promise<GDriveStatusSummary> {
+  const res = await fetch(`${API_BASE}/api/system/gdrive/status`, { headers: getAuthHeaders() });
+  if (!res.ok) throw new Error('Status Google Drive belum dapat dimuat.');
+  const data = await res.json();
+  return data.gdrive;
+}
+
+export async function updateGDriveConfig(payload: {
+  enabled?: boolean;
+  rootFolderId?: string;
+  publicLink?: boolean;
+  pruneOriginalPhotos?: boolean;
+  pruneOriginalVideos?: boolean;
+  clientId?: string;
+  clientSecret?: string;
+  refreshToken?: string;
+  serviceAccountJson?: string;
+}): Promise<{ gdrive: GDriveStatusSummary; message: string }> {
+  const res = await fetch(`${API_BASE}/api/system/gdrive/config`, {
+    method: 'PUT',
+    headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Gagal menyimpan pengaturan Google Drive.');
+  return data;
+}
+
+export async function testGDriveConnection(): Promise<{
+  test: {
+    ok: boolean;
+    authMode: 'oauth2' | 'service_account';
+    email: string | null;
+    displayName: string | null;
+    rootFolderId: string | null;
+    rootFolderName: string | null;
+    storageQuota?: { usageBytes: number; limitBytes: number };
+  };
+  gdrive: GDriveStatusSummary;
+}> {
+  const res = await fetch(`${API_BASE}/api/system/gdrive/test`, {
+    method: 'POST',
+    headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Uji koneksi Google Drive gagal.');
+  return data;
+}
+
+export async function startGDriveOAuth(payload: {
+  clientId?: string;
+  clientSecret?: string;
+  rootFolderId?: string;
+  returnUrl?: string;
+}): Promise<{ authUrl: string; callbackUrl: string }> {
+  const res = await fetch(`${API_BASE}/api/system/gdrive/oauth/start`, {
+    method: 'POST',
+    headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Gagal memulai otorisasi Google Drive.');
+  return data;
+}
+
+export async function disconnectGDrive(): Promise<{ gdrive: GDriveStatusSummary; message: string }> {
+  const res = await fetch(`${API_BASE}/api/system/gdrive/disconnect`, {
+    method: 'POST',
+    headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Gagal memutus koneksi Google Drive.');
+  return data;
+}
+
+export async function triggerGDriveSync(eventSlug?: string): Promise<{ gdrive: GDriveStatusSummary; result: any }> {
+  const res = await fetch(`${API_BASE}/api/system/gdrive/sync-now`, {
+    method: 'POST',
+    headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ includeFailed: true, includeUnqueued: true, ...(eventSlug ? { eventSlug } : {}) }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Gagal menjalankan sinkronisasi Google Drive.');
+  return data;
 }

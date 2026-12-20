@@ -18,7 +18,7 @@ Dedicated Electron.js wrapper that locks down the physical photobooth terminal, 
   - Broadcasts `kiosk:hardware-trigger` via IPC to the photobooth React app.
 - **Admin Emergency Exit**:
   - Secret keyboard shortcut: `Ctrl+Alt+Shift+K` (or 5 consecutive clicks on the top-left quadrant).
-  - Prompts for Admin PIN (defaults to `1234` or `process.env.KIOSK_ADMIN_PIN`).
+  - Opens the admin email/password dialog. Exit is verified by `/api/booth/terminal/authorize-exit` in the main process. There is no default PIN; an existing ADMIN account with a password and an available API is required.
 
 ---
 
@@ -58,3 +58,5 @@ node scripts/verify-kiosk.cjs
 npm start
 ```
 
+
+Terminal navigation is confined to KIOSK_TARGET_URL. Close/quit remains blocked until server verification succeeds. In a normal browser, application links/back navigation are guarded, but browser chrome and OS controls cannot be password-locked by a webpage. Use this Electron shell for the touchscreen stand.

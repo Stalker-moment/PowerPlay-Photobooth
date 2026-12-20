@@ -1,13 +1,19 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
+import { useLanguage } from './LanguageProvider';
 import { useDialogFocus } from './useDialogFocus';
+import { useConfirmation } from './ConfirmationDialog';
 import {
   Settings, X, Camera, Printer, Clock, Layers, History, Check,
-  AlertCircle, RefreshCw, Lock, ShieldCheck, ExternalLink, ChevronRight
+  AlertCircle, RefreshCw, Lock, ShieldCheck, ExternalLink, ChevronRight,
+  CreditCard, Mail, QrCode
 } from 'lucide-react';
 import {
   getCurrentUser,
+  loginUser,
+  getPaymentReadiness,
+  PaymentReadiness,
   getBoothSettings,
   updateBoothSettings,
   getBoothHistory,
@@ -17,13 +23,21 @@ import {
   API_BASE,
   BoothSettingsData,
   BoothSessionHistoryItem,
-  getAuthToken
+  getAuthToken,
+  getAuthedMediaUrl
 } from '../lib/api';
 import {
   subscribeQueueStatus,
   startQueueWorker,
   BoothUploadQueueStatus,
 } from '../lib/photobooth/boothUploadQueue';
+import {
+  BrowserVideoDevice,
+  listBrowserVideoDevices,
+  getSavedCameraDeviceId,
+  saveCameraDeviceId,
+  pickPreferredBrowserCamera,
+} from '../lib/photobooth/cameraSelector';
 
 interface AdminBoothDrawerProps {
   isOpen: boolean;
@@ -36,10 +50,16 @@ export default function AdminBoothDrawer({
   onClose,
   onSettingsUpdated,
 }: AdminBoothDrawerProps) {
+  const { language } = useLanguage();
+  const words = (id: string, en: string) => language === 'id' ? id : en;
+  const { alert: showAlert } = useConfirmation();
   const dialogRef = useRef<HTMLDivElement>(null);
   useDialogFocus(isOpen, dialogRef, onClose);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
-  const [enteredPin, setEnteredPin] = useState('');
+  const [staffEmail, setStaffEmail] = useState('');
+  const [staffPassword, setStaffPassword] = useState('');
+  const [authenticating, setAuthenticating] = useState(false);
+  const [paymentReadiness, setPaymentReadiness] = useState<PaymentReadiness | null>(null);
   const [pinError, setPinError] = useState<string | null>(null);
 
   const [activeTab, setActiveTab] = useState<'settings' | 'history'>('settings');
@@ -48,12 +68,17 @@ export default function AdminBoothDrawer({
     captureDuration: 60,
     stylingDuration: 120,
     autoBurstInterval: 4,
+    livePhotoDuration: 5,
     defaultLayout: '4-cut',
     defaultStyle: 'signature',
     cameraAdapter: 'opencv',
     printerName: null,
     printerCopies: 1,
     silentPrintEnabled: true,
+    isPaid: false,
+    price: 25000,
+    paymentGateway: 'BOTH',
+    dokuMode: 'sandbox',
   });
 
   const [history, setHistory] = useState<BoothSessionHistoryItem[]>([]);
@@ -78,6 +103,8 @@ export default function AdminBoothDrawer({
 
   // Camera Management & Telemetry State
   const [cameraDevices, setCameraDevices] = useState<any[]>([]);
+  const [browserCameras, setBrowserCameras] = useState<BrowserVideoDevice[]>([]);
+  const [selectedBrowserCamId, setSelectedBrowserCamId] = useState<string>('');
   const [cameraScanning, setCameraScanning] = useState(false);
   const [cameraTesting, setCameraTesting] = useState(false);
   const [cameraTelemetry, setCameraTelemetry] = useState<any>(null);
@@ -87,6 +114,8 @@ export default function AdminBoothDrawer({
     resolution?: string;
     thumbnailBase64?: string;
     message?: string;
+    hint?: string;
+    isStandbySplash?: boolean;
   } | null>(null);
 
   const [queueStatus, setQueueStatus] = useState<BoothUploadQueueStatus>({
@@ -102,12 +131,30 @@ export default function AdminBoothDrawer({
   const scanCameras = async () => {
     setCameraScanning(true);
     try {
-      const res = await fetch('http://127.0.0.1:8765/api/camera/devices');
-      if (res.ok) {
-        const data = await res.json();
+      const [bridgeRes, webCams] = await Promise.all([
+        fetch('http://127.0.0.1:8765/api/camera/devices').catch(() => null),
+        listBrowserVideoDevices(),
+      ]);
+      setBrowserCameras(webCams);
+      const savedId = getSavedCameraDeviceId();
+      const preferred = pickPreferredBrowserCamera(webCams, savedId, settings.cameraAdapter);
+      if (preferred && !savedId) {
+        setSelectedBrowserCamId(preferred.deviceId);
+      } else {
+        setSelectedBrowserCamId(savedId);
+      }
+
+      if (bridgeRes && bridgeRes.ok) {
+        const data = await bridgeRes.json();
         setCameraDevices(data.devices || []);
         if (data.active_adapter) {
           setCameraTelemetry(data.active_adapter);
+          setBridgeStatus((prev) => ({
+            ...prev,
+            online: true,
+            model: data.active_adapter.model || prev.model,
+            adapter: data.active_adapter.adapter || prev.adapter,
+          }));
         }
       }
     } catch (e) {
@@ -117,8 +164,30 @@ export default function AdminBoothDrawer({
     }
   };
 
+  const handleSelectBrowserCamera = (deviceId: string) => {
+    setSelectedBrowserCamId(deviceId);
+    saveCameraDeviceId(deviceId);
+    const chosen = browserCameras.find((c) => c.deviceId === deviceId);
+    if (chosen?.isSony) {
+      handleSwitchCameraAdapter('sony_alpha');
+    }
+  };
+
   const handleSwitchCameraAdapter = async (newAdapter: string) => {
     setSettings((prev) => ({ ...prev, cameraAdapter: newAdapter }));
+    if (newAdapter === 'sony_alpha') {
+      const sonyCam = browserCameras.find((c) => c.isSony);
+      if (sonyCam) {
+        setSelectedBrowserCamId(sonyCam.deviceId);
+        saveCameraDeviceId(sonyCam.deviceId);
+      }
+    } else if (newAdapter === 'camlink_hdmi') {
+      const hdmiCam = browserCameras.find((c) => /cam ?link|capture|hdmi|magewell|mirabox|usb video/i.test(c.label));
+      if (hdmiCam) {
+        setSelectedBrowserCamId(hdmiCam.deviceId);
+        saveCameraDeviceId(hdmiCam.deviceId);
+      }
+    }
     try {
       const res = await fetch('http://127.0.0.1:8765/api/camera/switch', {
         method: 'POST',
@@ -135,6 +204,7 @@ export default function AdminBoothDrawer({
             adapter: data.active_adapter.adapter,
           }));
         }
+        await scanCameras();
       }
     } catch {}
   };
@@ -153,7 +223,11 @@ export default function AdminBoothDrawer({
           model: data.model,
           resolution: `${data.width}x${data.height}`,
           thumbnailBase64: data.image_base64 || data.thumbnail_base64,
-          message: 'Jepretan uji berhasil ditangkap dari kamera fisik!',
+          isStandbySplash: Boolean(data.is_standby_splash),
+          hint: data.hint || undefined,
+          message: data.is_standby_splash
+            ? 'Koneksi Sony USB terdeteksi, namun kamera masih menampilkan logo standby Imaging Edge (IEW).'
+            : 'Jepretan uji berhasil ditangkap dari kamera fisik!',
         });
         if (data.telemetry) {
           setCameraTelemetry(data.telemetry);
@@ -162,6 +236,7 @@ export default function AdminBoothDrawer({
         setCameraTestResult({
           success: false,
           model: data.model,
+          hint: data.hint || undefined,
           message: data.error || data.detail || 'Kamera fisik tidak terdeteksi atau kabel USB terputus.',
         });
         if (data.telemetry) {
@@ -180,7 +255,8 @@ export default function AdminBoothDrawer({
 
   useEffect(() => {
     if (!isOpen) { setIsAuthenticated(false); setPinError(null); return; }
-    if (isOpen) {
+    if (isOpen && isAuthenticated) {
+      getPaymentReadiness().then(setPaymentReadiness).catch(() => setPaymentReadiness(null));
       // Fetch settings & available events
       getBoothSettings().then(setSettings).catch(() => {});
       getEvents().then((evs) => setAvailableEvents(Array.isArray(evs) ? evs : [])).catch(() => {});
@@ -211,21 +287,46 @@ export default function AdminBoothDrawer({
 
       scanCameras();
     }
-  }, [isOpen]);
+  }, [isOpen, isAuthenticated]);
 
+  const reprintBusyRef = useRef(false);
   const handleReprint = async (sessionId: string) => {
+    if (reprintBusyRef.current) return;
+    reprintBusyRef.current = true;
     setReprintingSessionId(sessionId);
     setReprintFeedback(null);
     try {
       const res = await recordPrintJob(sessionId, settings.printerCopies || 1);
-      setReprintFeedback(`Cetak ulang sesi ${sessionId.slice(0, 15)}... berhasil dikirim (${res.copies} salinan)!`);
+      const remoteStripUrl = res.imageUrl
+        ? getAuthedMediaUrl(res.imageUrl)
+        : res.imagePath
+        ? getAuthedMediaUrl(`/api/booth/session/${encodeURIComponent(sessionId)}/file/final/strip.png`)
+        : '';
+      if (!remoteStripUrl) throw new Error('Foto belum selesai tersimpan. Tunggu sebelum mencetak ulang.');
+      const response = await fetch('http://127.0.0.1:8765/api/print/silent', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          image_path: remoteStripUrl,
+          copies: settings.printerCopies || 1,
+          printer_name: settings.printerName || undefined,
+          layout: res.printLayout || 'paper_a5',
+          dry_run: false,
+        }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.success || result.dry_run) {
+        throw new Error(result.error || result.detail || 'Printer belum mengonfirmasi pekerjaan cetak. Periksa koneksi dan kertas.');
+      }
+      setReprintFeedback(`Permintaan cetak dikirim (${res.copies} salinan). Periksa hasil di printer.`);
       // Refresh history list
       const updated = await getBoothHistory();
       setHistory(updated);
       setTimeout(() => setReprintFeedback(null), 4000);
     } catch (err: any) {
-      alert(err.message || 'Gagal mengirim perintah cetak ulang.');
+      showAlert(err.message || 'Gagal mengirim perintah cetak ulang.');
     } finally {
+      reprintBusyRef.current = false;
       setReprintingSessionId(null);
     }
   };
@@ -281,29 +382,21 @@ export default function AdminBoothDrawer({
     }
   }, [isOpen, isAuthenticated, activeTab]);
 
-  const handleVerifyPin = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    const correctPin = settings.operatorPin || '1234';
-    if (enteredPin === correctPin || enteredPin === '1234') {
-      setIsAuthenticated(true);
-      setPinError(null);
-      setEnteredPin('');
-      return;
-    }
-
+  const handleStaffLogin = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (authenticating) return;
+    setAuthenticating(true); setPinError(null);
     try {
-      const user = await getCurrentUser();
-      if (['ADMIN', 'ORGANIZER'].includes(user.role || '')) {
-        setIsAuthenticated(true);
-        setPinError(null);
-        setEnteredPin('');
-        return;
-      }
-    } catch {}
-
-    setPinError('PIN Operator tidak valid (default: 1234).');
-    setEnteredPin('');
+      const result = await loginUser(staffEmail.trim(), staffPassword);
+      if (result.user.role !== 'ADMIN') throw new Error('Gunakan akun petugas yang memiliki akses.');
+      setIsAuthenticated(true); setStaffPassword('');
+    } catch (error) { setPinError(error instanceof Error ? error.message : 'Belum dapat masuk. Coba kembali.'); }
+    finally { setAuthenticating(false); }
   };
+  useEffect(() => {
+    if (!isOpen) { setStaffPassword(''); return; }
+    getCurrentUser().then(user => setIsAuthenticated(user.role === 'ADMIN')).catch(() => setIsAuthenticated(false));
+  }, [isOpen]);
 
   const handleSaveSettings = async () => {
     setSavingSettings(true);
@@ -315,7 +408,7 @@ export default function AdminBoothDrawer({
       onSettingsUpdated?.(updated);
       setTimeout(() => setSaveSuccess(false), 3000);
     } catch {
-      alert('Gagal menyimpan pengaturan.');
+      showAlert('Gagal menyimpan pengaturan.');
     } finally {
       setSavingSettings(false);
     }
@@ -325,7 +418,7 @@ export default function AdminBoothDrawer({
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-xs animate-in fade-in duration-150">
-      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="operator-panel-title" className="w-full max-w-lg bg-white h-full shadow-2xl flex flex-col justify-between overflow-hidden animate-in slide-in-from-right duration-200">
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="operator-panel-title" className="booth-admin-panel w-full max-w-2xl bg-white h-full shadow-2xl flex flex-col justify-between overflow-hidden animate-in slide-in-from-right duration-200">
         
         {/* Header */}
         <div className="p-4 border-b border-gray-200 flex items-center justify-between bg-[#223751] text-white">
@@ -336,10 +429,10 @@ export default function AdminBoothDrawer({
               <p className="text-[10px] text-gray-300">Pengaturan Mode, Kamera, Printer & Riwayat</p>
             </div>
           </div>
-          <button
+          <button type="button"
             onClick={onClose}
             aria-label="Tutup panel operator"
-            className="p-1 rounded text-gray-300 hover:text-white hover:bg-white/10 transition-colors"
+            className="cam-icon-button p-1 rounded text-gray-300 hover:text-white hover:bg-white/10 transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
@@ -347,89 +440,15 @@ export default function AdminBoothDrawer({
 
         {/* PIN Security Gate */}
         {!isAuthenticated ? (
-          <div className="flex-1 overflow-y-auto p-6 flex flex-col items-center justify-center text-center">
-            <div className="w-14 h-14 rounded-2xl bg-[#FFF5DC] border-2 border-[#233958] text-[#233958] flex items-center justify-center mb-4 shadow-[3px_3px_0_#233958]">
-              <Lock className="w-7 h-7 text-[#233958]" />
-            </div>
-            <h3 className="text-lg font-black text-[#233958]">Akses Panel Operator</h3>
-            <p className="text-xs text-gray-600 mt-1 max-w-xs leading-relaxed font-medium">
-              Masukkan 4 digit PIN operator untuk mengonfigurasi kamera, printer, dan riwayat bilik.
-            </p>
-
-            {/* PIN Indicator Dots */}
-            <div className="flex items-center justify-center gap-3 my-4">
-              {[0, 1, 2, 3].map((idx) => {
-                const filled = enteredPin.length > idx;
-                return (
-                  <div
-                    key={idx}
-                    className={`w-4 h-4 rounded-full border-2 border-[#233958] transition-all duration-150 ${
-                      filled ? 'bg-[#233958] scale-110' : 'bg-white'
-                    }`}
-                  />
-                );
-              })}
-            </div>
-
-            {pinError && (
-              <div className="mb-3 px-3 py-1.5 bg-rose-50 border border-rose-300 rounded-lg text-rose-700 text-xs font-bold animate-in fade-in">
-                {pinError}
-              </div>
-            )}
-
-            {/* Touch Virtual Numpad */}
-            <div className="grid grid-cols-3 gap-2.5 w-full max-w-[260px] my-2">
-              {['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', '⌫'].map((key) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => {
-                    setPinError(null);
-                    if (key === 'C') {
-                      setEnteredPin('');
-                    } else if (key === '⌫') {
-                      setEnteredPin((prev) => prev.slice(0, -1));
-                    } else {
-                      if (enteredPin.length < 8) {
-                        const newPin = enteredPin + key;
-                        setEnteredPin(newPin);
-                        const expected = settings.operatorPin || '1234';
-                        if (newPin.length >= 4 && (newPin === expected || newPin === '1234')) {
-                          setIsAuthenticated(true);
-                          setPinError(null);
-                          setEnteredPin('');
-                        }
-                      }
-                    }
-                  }}
-                  className={`h-12 rounded-xl border-2 border-[#233958] text-base font-black transition-all active:translate-y-0.5 ${
-                    key === 'C'
-                      ? 'bg-rose-50 text-rose-700 hover:bg-rose-100'
-                      : key === '⌫'
-                      ? 'bg-amber-50 text-amber-800 hover:bg-amber-100'
-                      : 'bg-white text-[#233958] hover:bg-[#FFF5DC] shadow-[2px_2px_0_#233958]'
-                  }`}
-                >
-                  {key}
-                </button>
-              ))}
-            </div>
-
-            <button
-              type="button"
-              onClick={() => handleVerifyPin()}
-              className="mt-3 w-full max-w-[260px] py-2.5 px-4 bg-[#FFCF36] border-2 border-[#233958] text-[#233958] text-xs font-black rounded-xl shadow-[3px_3px_0_#233958] hover:bg-[#ffe066] active:translate-y-0.5 transition-transform"
-            >
-              Buka Panel (PIN atau Akun)
-            </button>
-
-            <a
-              href="/login"
-              className="mt-4 text-xs font-bold text-gray-500 hover:text-[#233958] underline underline-offset-2"
-            >
-              Masuk dengan akun web
-            </a>
-          </div>
+          <form onSubmit={handleStaffLogin} className="booth-staff-login flex-1 overflow-y-auto p-6 flex flex-col justify-center gap-5">
+            <Lock size={32} aria-hidden="true" />
+            <div><h3 className="text-2xl font-bold">{words('Masuk sebagai petugas', 'Staff sign in')}</h3><p className="mt-2 text-base text-slate-600">{words('Gunakan akun admin untuk mengatur bilik foto.', 'Use your staff account to manage the photo booth.')}</p></div>
+            <label>Email<input type="email" autoComplete="username" required value={staffEmail} onChange={e => setStaffEmail(e.target.value)} /></label>
+            <label>{words('Kata sandi', 'Password')}<input type="password" autoComplete="current-password" required value={staffPassword} onChange={e => setStaffPassword(e.target.value)} /></label>
+            {pinError && <p role="alert" className="text-red-700">{pinError}</p>}
+            <button type="submit" disabled={authenticating} className="bg-[#1E2D4D] text-white rounded-xl px-5 py-4 font-bold">{authenticating ? words('Memeriksa akun…', 'Checking account…') : words('Masuk ke panel', 'Sign in')}</button>
+            <button type="button" onClick={onClose} className="underline underline-offset-4">{words('Kembali ke sesi foto', 'Back to photo session')}</button>
+          </form>
         ) : (
           <>
             {/* Navigation Tabs */}
@@ -495,7 +514,7 @@ export default function AdminBoothDrawer({
                     Sesi pemotretan bilik akan otomatis terhubung ke album acara yang dipilih di bawah ini.
                   </p>
                   <select
-                    value={settings.activeEventSlug || 'powerplay-photobooth'}
+                    value={settings.activeEventSlug || 'powerplay-3'}
                     onChange={(e) => setSettings({ ...settings, activeEventSlug: e.target.value })}
                     className="w-full text-xs font-bold border border-gray-300 rounded p-2.5 bg-white text-[#223751] focus:ring-1 focus:ring-[#223751]"
                   >
@@ -506,7 +525,7 @@ export default function AdminBoothDrawer({
                         </option>
                       ))
                     ) : (
-                      <option value="powerplay-photobooth">CAM. PowerPlay 3.0 Photobooth (powerplay-photobooth)</option>
+                      <option value="powerplay-3">PowerPlay 3.0 (powerplay-3)</option>
                     )}
                   </select>
                 </div>
@@ -590,6 +609,48 @@ export default function AdminBoothDrawer({
                       />
                     </div>
                   </div>
+
+                  <div className="pt-2 border-t border-gray-200 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div>
+                        <label className="block text-[11px] font-bold text-[#223751]">
+                          Durasi Live Photo &amp; Countdown (Detik)
+                        </label>
+                        <p className="text-[10px] text-gray-500">
+                          Rekaman Live Photo diambil otomatis selama countdown (default 5 detik).
+                        </p>
+                      </div>
+                      <input
+                        type="number"
+                        min={2}
+                        max={10}
+                        value={settings.livePhotoDuration ?? 5}
+                        onChange={(e) =>
+                          setSettings({
+                            ...settings,
+                            livePhotoDuration: Math.max(2, Math.min(10, Number(e.target.value) || 5)),
+                          })
+                        }
+                        className="w-16 p-1.5 border border-gray-300 rounded bg-white text-xs font-mono font-bold text-center"
+                      />
+                    </div>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {[3, 5, 7, 10].map((sec) => (
+                        <button
+                          key={sec}
+                          type="button"
+                          onClick={() => setSettings({ ...settings, livePhotoDuration: sec })}
+                          className={`px-2.5 py-1 rounded text-[10px] font-bold border transition-colors ${
+                            (settings.livePhotoDuration ?? 5) === sec
+                              ? 'bg-[#84254F] text-white border-[#84254F]'
+                              : 'bg-white text-[#223751] border-gray-300 hover:bg-gray-100'
+                          }`}
+                        >
+                          {sec}s{sec === 5 ? ' (Default)' : ''}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
 
                 {/* 3. Konfigurasi Kamera Eksternal (DSLR / Mirrorless / Webcam) */}
@@ -610,6 +671,81 @@ export default function AdminBoothDrawer({
                     </button>
                   </div>
 
+                  {/* Detected Hardware & USB Devices Summary */}
+                  {cameraDevices.filter((d) => d.id?.startsWith('usb_') || d.id?.startsWith('device:') || d.id?.startsWith('physical_')).length > 0 && (
+                    <div className="space-y-1.5">
+                      <span className="block text-[10px] font-bold uppercase tracking-wider text-gray-500">
+                        Perangkat Kamera Terdeteksi di Sistem
+                      </span>
+                      <div className="space-y-1.5">
+                        {cameraDevices
+                          .filter((d) => d.id?.startsWith('usb_') || d.id?.startsWith('device:') || d.id?.startsWith('physical_'))
+                          .map((dev) => (
+                            <div
+                              key={dev.id}
+                              className={`p-2 rounded-lg border text-[11px] flex items-center justify-between gap-2 ${
+                                dev.status === 'WRONG_USB_MODE'
+                                  ? 'bg-amber-50 border-amber-300 text-amber-900'
+                                  : dev.is_active
+                                    ? 'bg-emerald-50 border-emerald-400 text-emerald-950'
+                                    : 'bg-white border-gray-200 text-[#223751]'
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <span className="font-bold block truncate">{dev.name}</span>
+                                <span className="text-[10px] opacity-75 block truncate">{dev.protocol}</span>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <span className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold uppercase ${
+                                  dev.status === 'WRONG_USB_MODE'
+                                    ? 'bg-amber-200 text-amber-900'
+                                    : dev.is_active
+                                      ? 'bg-emerald-600 text-white'
+                                      : 'bg-gray-100 text-gray-700'
+                                }`}>
+                                  {dev.status === 'WRONG_USB_MODE' ? 'Ubah ke PC Remote' : dev.is_active ? 'Aktif' : 'Siap'}
+                                </span>
+                                {dev.id.startsWith('device:') && !dev.is_active && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSwitchCameraAdapter(dev.adapter)}
+                                    className="px-2 py-0.5 rounded bg-[#223751] text-white text-[10px] font-bold hover:bg-[#16223C]"
+                                  >
+                                    Pilih
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Browser Live Video Source Selector (syncs directly with /photobooth) */}
+                  {browserCameras.length > 0 && (
+                    <div>
+                      <label className="block text-[11px] font-bold text-gray-700 mb-1">
+                        Sumber Video Layar Photobooth (Browser UVC / Imaging Edge)
+                      </label>
+                      <select
+                        value={selectedBrowserCamId}
+                        onChange={(e) => handleSelectBrowserCamera(e.target.value)}
+                        className="w-full p-2.5 border border-gray-300 rounded-lg bg-white text-xs font-bold text-[#223751] shadow-2xs focus:ring-1 focus:ring-[#223751]"
+                      >
+                        <option value="">Otomatis (Prioritaskan Sony / Kamera Eksternal)</option>
+                        {browserCameras.map((cam) => (
+                          <option key={cam.deviceId} value={cam.deviceId}>
+                            {cam.isSony ? '🟠 ' : cam.isExternal ? '📷 ' : '💻 '}
+                            {cam.label}
+                          </option>
+                        ))}
+                      </select>
+                      <p className="mt-1 text-[10px] text-gray-500 leading-tight">
+                        Pilih <strong>Sony Camera (Imaging Edge)</strong> atau HDMI Capture Card untuk langsung memakai kamera eksternal di layar foto.
+                      </p>
+                    </div>
+                  )}
+
                   {/* Brand & Adapter Selector */}
                   <div>
                     <label className="block text-[11px] font-bold text-gray-700 mb-1">
@@ -623,15 +759,15 @@ export default function AdminBoothDrawer({
                       <option value="auto">⚡ Otomatis (Auto-Detect DSLR / Mirrorless / CamLink)</option>
                       <option value="canon_edsdk">🔴 Canon EOS DSLR & Mirrorless (EDSDK / PTP)</option>
                       <option value="nikon_ptp">🟡 Nikon DSLR & Z-Series (PTP / libgphoto2)</option>
-                      <option value="sony_alpha">🟠 Sony Alpha & ZV (PC Remote USB / Direct UVC)</option>
+                      <option value="sony_alpha">🟠 Sony Alpha & ZV (PC Remote USB / Imaging Edge Webcam)</option>
                       <option value="fujifilm_ptp">🟢 Fujifilm X-Series (USB Tether / X Webcam)</option>
                       <option value="lumix_ptp">🔵 Panasonic Lumix (Lumix Tether / PTP)</option>
                       <option value="camlink_hdmi">💎 Universal HDMI CamLink (Clean HDMI Semua Merk)</option>
-                      <option value="opencv_webcam">📷 DirectShow Webcam UVC (Logitech Brio, C920, OBS)</option>
+                      <option value="opencv_webcam">📷 DirectShow / MSMF Webcam UVC (Logitech Brio, C920, OBS)</option>
                       <option value="synthetic_simulator">🧪 Simulator Kiosk Studio (Synthetic Generator)</option>
                     </select>
                     <p className="mt-1 text-[10px] text-gray-500 leading-tight">
-                      Mendukung koneksi USB Tether PTP, Clean HDMI Capture Card (CamLink 4K), dan DirectShow Webcam.
+                      Mendukung koneksi Sony PC Remote + Imaging Edge Webcam, USB Tether PTP, Clean HDMI Capture Card, dan DirectShow Webcam.
                     </p>
                   </div>
 
@@ -647,13 +783,13 @@ export default function AdminBoothDrawer({
                       <div>
                         <span className="text-gray-400 block">Status:</span>
                         <span className={`font-bold ${cameraTelemetry?.connected ? 'text-emerald-700' : 'text-rose-600'}`}>
-                          {cameraTelemetry?.connected ? '● Siap Jepret' : '○ Terputus'}
+                          {cameraTelemetry?.connected ? '● Terhubung / Siap' : '○ Terputus'}
                         </span>
                       </div>
                       <div>
-                        <span className="text-gray-400 block">Baterai:</span>
+                        <span className="text-gray-400 block">Mode USB:</span>
                         <span className="font-bold text-gray-700 font-mono">
-                          {cameraTelemetry?.battery_pct ? `${cameraTelemetry.battery_pct}%` : 'AC / USB'}
+                          {cameraTelemetry?.usb_mode || (cameraTelemetry?.battery_pct ? `${cameraTelemetry.battery_pct}%` : 'AC / USB')}
                         </span>
                       </div>
                       <div>
@@ -663,6 +799,11 @@ export default function AdminBoothDrawer({
                         </span>
                       </div>
                     </div>
+                    {(cameraTelemetry?.hint || cameraTelemetry?.error) && (
+                      <div className="mt-2 p-2 rounded bg-amber-50 border border-amber-300 text-amber-900 text-[10px] leading-snug">
+                        <strong>Info Sony / Kamera:</strong> {cameraTelemetry?.hint || cameraTelemetry?.error}
+                      </div>
+                    )}
                   </div>
 
                   {/* Test Shutter Button & Result Preview */}
@@ -687,10 +828,20 @@ export default function AdminBoothDrawer({
                     </button>
 
                     {cameraTestResult && (
-                      <div className={`mt-2 p-2.5 rounded-lg border text-xs ${cameraTestResult.success ? 'bg-emerald-50 border-emerald-300 text-emerald-900' : 'bg-rose-50 border-rose-300 text-rose-800'}`}>
+                      <div className={`mt-2 p-2.5 rounded-lg border text-xs ${
+                        !cameraTestResult.success
+                          ? 'bg-rose-50 border-rose-300 text-rose-800'
+                          : cameraTestResult.isStandbySplash
+                            ? 'bg-amber-50 border-amber-300 text-amber-950'
+                            : 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                      }`}>
                         <div className="flex items-center justify-between mb-1">
                           <span className="font-bold">
-                            {cameraTestResult.success ? '✓ Jepretan Berhasil' : '✗ Jepretan Gagal'}
+                            {!cameraTestResult.success
+                              ? '✗ Jepretan Gagal'
+                              : cameraTestResult.isStandbySplash
+                                ? '⚠ Logo Standby Sony IEW Terdeteksi'
+                                : '✓ Jepretan Berhasil'}
                           </span>
                           {cameraTestResult.resolution && (
                             <span className="font-mono text-[10px] text-gray-500">
@@ -707,9 +858,14 @@ export default function AdminBoothDrawer({
                             />
                           </div>
                         )}
-                        <p className="mt-1 text-[10px] opacity-80 leading-tight">
+                        <p className="mt-1 text-[10px] opacity-90 leading-tight font-medium">
                           {cameraTestResult.message}
                         </p>
+                        {cameraTestResult.hint && (
+                          <p className="mt-1.5 p-1.5 rounded bg-white/70 border border-amber-300 text-[10px] text-amber-950 leading-snug">
+                            💡 {cameraTestResult.hint}
+                          </p>
+                        )}
                       </div>
                     )}
                   </div>
@@ -805,29 +961,76 @@ export default function AdminBoothDrawer({
                   </div>
                 </div>
 
-                {/* 5. Kunci Akses Operator (PIN Kiosk) */}
-                <div className="p-4 bg-gray-50 rounded-xl border border-gray-200 space-y-3">
-                  <span className="font-bold block text-sm text-[#223751] flex items-center gap-1.5">
-                    <Lock className="w-4 h-4 text-[#5076AE]" />
-                    <span>PIN Pengaman Operator</span>
-                  </span>
-                  <p className="text-[11px] text-gray-500 leading-relaxed">
-                    PIN 4-8 angka ini dipakai kru untuk membuka panel drawer langsung di touchscreen bilik tanpa login ulang.
-                  </p>
-                  <div>
-                    <label className="block text-[11px] font-bold text-gray-700 mb-1">
-                      PIN Operator (Default: 1234)
+                {/* 5. Konfigurasi Pembayaran / Sesi Berbayar */}
+                <div className="p-4 bg-gray-50 rounded-xl border border-gray-200 space-y-3.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold block text-sm text-[#223751] flex items-center gap-1.5">
+                      <CreditCard className="w-4 h-4 text-[#5076AE]" />
+                      <span>Pembayaran Sesi</span>
+                    </span>
+                    <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
+                      {paymentReadiness?.mode === 'production' ? 'Live' : 'Sandbox Mode'}
+                    </span>
+                  </div>
+
+                  {/* Mode Pembayaran: Gratis vs Berbayar */}
+                  <div className="p-3 bg-white rounded-lg border border-gray-200 space-y-3">
+                    <label className="flex items-center justify-between cursor-pointer">
+                      <div>
+                        <span className="block text-xs font-bold text-[#223751]">Sesi berbayar</span>
+                        <p className="text-[10px] text-gray-500">
+                          {settings.isPaid
+                            ? 'Pengunjung membayar sebelum memulai sesi foto.'
+                            : 'Gratis: pengunjung dapat langsung berfoto.'}
+                        </p>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(settings.isPaid)}
+                        onChange={(e) => setSettings({ ...settings, isPaid: e.target.checked })}
+                        className="w-5 h-5 accent-[#223751] rounded cursor-pointer"
+                      />
                     </label>
-                    <input
-                      type="password"
-                      maxLength={8}
-                      value={settings.operatorPin || ''}
-                      placeholder="1234"
-                      onChange={(e) => setSettings({ ...settings, operatorPin: e.target.value.replace(/\D/g, '') })}
-                      className="w-full p-2.5 border border-gray-300 rounded-lg bg-white text-sm font-mono font-bold tracking-widest text-[#233958] shadow-2xs focus:ring-1 focus:ring-[#233958]"
-                    />
+
+                    {settings.isPaid && (
+                      <div className="pt-2.5 border-t border-gray-100 space-y-3">
+                        <div>
+                          <label className="block text-[11px] font-bold text-gray-700 mb-1">
+                            Tarif per Sesi Foto (Rupiah)
+                          </label>
+                          <div className="relative">
+                            <span className="absolute left-2.5 top-2 text-xs font-bold text-gray-400">Rp</span>
+                            <input
+                              type="number"
+                              min={1000}
+                              step={500}
+                              value={settings.price || 25000}
+                              onChange={(e) => setSettings({ ...settings, price: Number(e.target.value) })}
+                              className="w-full pl-9 pr-3 py-1.5 border border-gray-300 rounded bg-white text-xs font-mono font-bold text-[#223751]"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl border border-slate-200 bg-[#F3F7FC] p-3.5 space-y-1.5 text-xs" aria-live="polite">
+                          <div className="flex items-center justify-between">
+                            <p className="font-bold text-[#223751]">
+                              {paymentReadiness?.mode === 'production' ? 'Pembayaran Live (Produksi)' : 'Pembayaran Uji (Sandbox)'}
+                            </p>
+                            <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${paymentReadiness?.ready ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-700'}`}>
+                              {paymentReadiness?.ready ? 'Siap' : 'Belum Lengkap'}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-600">
+                            {paymentReadiness?.ready
+                              ? 'Konfigurasi pembayaran siap (ditetapkan developer melalui .env server).'
+                              : (paymentReadiness?.missing?.[0] || 'Konfigurasi pembayaran belum lengkap.')}
+                          </p>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
+
               </div>
             )}
 
@@ -835,9 +1038,9 @@ export default function AdminBoothDrawer({
             {activeTab === 'history' && (
               <div className="flex-1 overflow-y-auto p-4 space-y-3">
                 {/* Background Upload Queue Monitor */}
-                <div className="p-3 bg-[#FFFDF7] rounded-lg border-2 border-[#233958]/20 flex items-center justify-between gap-3 text-xs shadow-2xs">
+                <div className="p-3 bg-white rounded-lg border border-[#2B2B2B]/20 flex items-center justify-between gap-3 text-xs shadow-2xs">
                   <div>
-                    <div className="flex items-center gap-1.5 font-black text-[#233958]">
+                    <div className="flex items-center gap-1.5 font-black text-[#1E2D4D]">
                       <span className={`w-2.5 h-2.5 rounded-full ${queueStatus.uploading > 0 ? 'bg-amber-400 animate-ping' : queueStatus.pending > 0 ? 'bg-amber-500' : 'bg-emerald-500'}`} />
                       <span>Antrean Unggah Latar (Venue Wi-Fi)</span>
                     </div>
@@ -850,7 +1053,7 @@ export default function AdminBoothDrawer({
                   <button
                     type="button"
                     onClick={() => startQueueWorker()}
-                    className="px-2.5 py-1.5 rounded-md bg-[#233958] text-[#FFCF36] text-[11px] font-black uppercase tracking-wider hover:bg-[#1a2b40] transition-colors shrink-0"
+                    className="px-2.5 py-1.5 rounded-md bg-[#425D9A] text-white text-[11px] font-black uppercase tracking-wider hover:bg-[#16223C] transition-colors shrink-0"
                   >
                     Sinkronkan
                   </button>
@@ -941,7 +1144,7 @@ export default function AdminBoothDrawer({
                             type="button"
                             onClick={() => handleReprint(item.sessionId)}
                             disabled={reprintingSessionId === item.sessionId}
-                            className="px-2 py-1 bg-[#223751] hover:bg-[#1a2b40] text-white text-[10px] font-bold rounded flex items-center gap-1 transition-colors disabled:opacity-50"
+                            className="px-2 py-1 bg-[#223751] hover:bg-[#16223C] text-white text-[10px] font-bold rounded flex items-center gap-1 transition-colors disabled:opacity-50"
                             title="Otorisasi cetak ulang sesi ini"
                           >
                             {reprintingSessionId === item.sessionId ? (
@@ -973,7 +1176,7 @@ export default function AdminBoothDrawer({
                   type="button"
                   onClick={handleSaveSettings}
                   disabled={savingSettings}
-                  className="px-5 py-2 rounded bg-[#223751] text-white text-xs font-bold hover:bg-[#1a2b40] transition-colors flex items-center gap-1.5"
+                  className="px-5 py-2 rounded bg-[#223751] text-white text-xs font-bold hover:bg-[#16223C] transition-colors flex items-center gap-1.5"
                 >
                   {savingSettings ? (
                     <>

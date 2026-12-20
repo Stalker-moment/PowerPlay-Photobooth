@@ -41,6 +41,7 @@ test('admin setting limits reject invalid values and accept valid updates',async
  assert.equal((await request('/booth/settings','PUT',{captureDuration:45})).status,200);
 });
 test('locked QR does not reveal assets or participant contacts',async()=>{
+ role='ATTENDEE'; // Previous case used ADMIN, who is intentionally allowed staff retrieval.
  const response=await request('/booth/session/disposable-token'); const data=await response.json();
  assert.equal(response.status,200);assert.equal(data.files,undefined);assert.equal(data.lead,undefined);assert.equal(data.downloadAllUrl,undefined);
  assert.equal((await request('/booth/session/disposable-token/file/final/strip.png')).status,403);

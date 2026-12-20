@@ -28,6 +28,8 @@ export interface BackupBundle {
     matchFeedback: any[];
     consentRecords: any[];
     notifications: any[];
+    powerplayParticipants?: any[];
+    powerplayProfileLinks?: any[];
   };
 }
 
@@ -50,6 +52,8 @@ export async function createSystemBackup(options?: {
     matchFeedback,
     consentRecords,
     notifications,
+    powerplayParticipants,
+    powerplayProfileLinks,
   ] = await Promise.all([
     prisma.user.findMany(),
     prisma.event.findMany(),
@@ -62,6 +66,8 @@ export async function createSystemBackup(options?: {
     prisma.matchFeedback.findMany(),
     prisma.consentRecord.findMany(),
     prisma.notification.findMany(),
+    prisma.powerplayParticipant.findMany(),
+    prisma.powerplayProfileLink.findMany(),
   ]);
 
   const recordCounts = {
@@ -76,6 +82,8 @@ export async function createSystemBackup(options?: {
     matchFeedback: matchFeedback.length,
     consentRecords: consentRecords.length,
     notifications: notifications.length,
+    powerplayParticipants: powerplayParticipants.length,
+    powerplayProfileLinks: powerplayProfileLinks.length,
   };
 
   const dataPayload = {
@@ -90,6 +98,8 @@ export async function createSystemBackup(options?: {
     matchFeedback,
     consentRecords,
     notifications,
+    powerplayParticipants,
+    powerplayProfileLinks,
   };
 
   const serializedData = JSON.stringify(dataPayload);
@@ -362,6 +372,42 @@ export async function restoreSystemBackup(
     }
     restoredCounts.notifications = (bundle.data.notifications || []).length;
     restoredCounts.consentRecords = (bundle.data.consentRecords || []).length;
+
+    // PowerPlay Web Participants (Unified Backend)
+    for (const pp of bundle.data.powerplayParticipants || []) {
+      await tx.powerplayParticipant.upsert({
+        where: { id: pp.id },
+        create: {
+          id: pp.id,
+          nim: pp.nim,
+          alias: pp.alias ?? null,
+          name: pp.name,
+          division: pp.division,
+          role: pp.role ?? '',
+          bio: pp.bio ?? '',
+          createdAt: pp.createdAt ? new Date(pp.createdAt) : new Date(),
+          updatedAt: pp.updatedAt ? new Date(pp.updatedAt) : new Date(),
+        },
+        update: {
+          nim: pp.nim,
+          alias: pp.alias ?? null,
+          name: pp.name,
+          division: pp.division,
+          role: pp.role ?? '',
+          bio: pp.bio ?? '',
+          updatedAt: new Date(),
+        },
+      });
+    }
+    for (const pl of bundle.data.powerplayProfileLinks || []) {
+      await tx.powerplayProfileLink.upsert({
+        where: { slug: pl.slug },
+        create: { slug: pl.slug, participantId: pl.participantId },
+        update: { participantId: pl.participantId },
+      });
+    }
+    restoredCounts.powerplayParticipants = (bundle.data.powerplayParticipants || []).length;
+    restoredCounts.powerplayProfileLinks = (bundle.data.powerplayProfileLinks || []).length;
   });
 
   // 3. Post-Restore Retention Compliance Check:
